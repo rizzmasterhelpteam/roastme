@@ -207,11 +207,6 @@ export function readPlaySubscription(
       "This Google Play purchase belongs to a different app account.",
       403,
     );
-  if (data.testPurchase && process.env.ALLOW_SANDBOX_PURCHASES !== "true")
-    throw new PlayBillingError(
-      "Test purchases are not enabled on this server.",
-      400,
-    );
   const matches = (data.lineItems || [])
     .flatMap((item: any) => {
       const plan = playCatalog().find(
