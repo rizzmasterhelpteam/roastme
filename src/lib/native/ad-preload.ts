@@ -19,7 +19,10 @@ export function adPreload(adId: string | undefined, testId: string, rewarded: bo
     if (!isAndroid() || !adId) return Promise.resolve(false);
     if (ready()) return Promise.resolve(true);
     return pending ??= (async () => {
-      if (!(await refreshAdConsent())?.canRequestAds) return false;
+      if (!(await refreshAdConsent())?.canRequestAds) {
+        console.warn("Ad request blocked by consent status", { rewarded });
+        return false;
+      }
       const sdk = await adMob();
       initialized ??= sdk.initialize().catch(error => {
         initialized = undefined;
@@ -31,7 +34,10 @@ export function adPreload(adId: string | undefined, testId: string, rewarded: bo
       else await sdk.prepareInterstitial(options);
       loadedAt = Date.now();
       return true;
-    })().catch(() => false).finally(() => { pending = undefined; });
+    })().catch(error => {
+      console.warn("Ad preload failed", { rewarded, error });
+      return false;
+    }).finally(() => { pending = undefined; });
   }
   return {
     preload,

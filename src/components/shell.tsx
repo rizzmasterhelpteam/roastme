@@ -39,8 +39,22 @@ export function Shell({ children, websiteLinks }: { children: React.ReactNode; w
   const wasInChat = useRef(isChat);
   const account = chatAccount(state);
   useEffect(() => {
-    if (ready && !state.demo && !state.premium) preloadInterstitialOnOpen(account);
-  }, [account, ready, state.demo, state.premium]);
+    if (!ready || state.demo || state.premium) return;
+    const preload = () => {
+      if (document.visibilityState !== "visible") return;
+      preloadInterstitialOnOpen(account);
+      if (state.credits <= 2) void rewardedAd.preload();
+    };
+    preload();
+    const timer = window.setInterval(preload, 60_000);
+    document.addEventListener("visibilitychange", preload);
+    window.addEventListener("online", preload);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", preload);
+      window.removeEventListener("online", preload);
+    };
+  }, [account, ready, state.demo, state.premium, state.credits]);
   useEffect(() => {
     if (ready && !state.demo && !state.premium && state.credits <= 2)
       void rewardedAd.preload();

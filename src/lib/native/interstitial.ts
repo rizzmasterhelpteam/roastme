@@ -21,7 +21,11 @@ export function preloadInterstitialOnOpen(account: string) {
   if (!isAndroid() || !unit) return;
   try {
     const { current } = schedule(account);
-    if (current.replies < 3 || current.pending > 0) void interstitialAd.preload();
+    const nextMilestone = current.replies < 3
+      ? 3
+      : 3 + (Math.floor((current.replies - 3) / 5) + 1) * 5;
+    if (current.replies < 3 || current.pending > 0 || nextMilestone - current.replies <= 2)
+      void interstitialAd.preload();
   } catch { /* Storage availability should never interrupt chat. */ }
 }
 
@@ -45,7 +49,6 @@ export async function showInterstitialAtBreak(account: string) {
   try {
     const { current, save } = schedule(account);
     if (!current.pending) return;
-    save({ ...current, pending: current.pending - 1 });
     if (!interstitialAd.take()) {
       void interstitialAd.preload();
       return;
@@ -58,9 +61,12 @@ export async function showInterstitialAtBreak(account: string) {
       const failed = await AdMob.addListener(InterstitialAdPluginEvents.FailedToShow, finish);
       try {
         await AdMob.showInterstitial({ adId: unit });
+        const latest = schedule(account);
+        if (latest.current.day === current.day)
+          latest.save({ ...latest.current, pending: Math.max(0, latest.current.pending - 1) });
         await closed;
       } finally { await failed.remove(); }
     } finally { await dismissed.remove(); }
-  } catch { /* An unavailable ad should never block navigation. */ }
+  } catch (error) { console.warn("Interstitial ad could not be shown", error); }
   finally { release(); }
 }
