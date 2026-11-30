@@ -3,6 +3,7 @@ import { apiOrigin, SecureSession } from "./platform";
 import { nativeDemo } from "./demo";
 
 import { acquireFullscreenAd, rewardedAd } from "./ad-preload";
+import { AdMob, RewardAdPluginEvents } from "@capacitor-community/admob";
 
 import { registerPlugin } from "@capacitor/core";
 import { browserSupabase } from "@/lib/supabase";
@@ -149,7 +150,6 @@ export async function nativeRequest(
       if (intent.status !== 200) return intent;
       const loadedAdId = rewardedAd.take();
       if (!loadedAdId) throw new Error("The ad expired. Try again shortly.");
-      const { AdMob, RewardAdPluginEvents } = await import("@capacitor-community/admob");
       let close!: (earned: false) => void;
       const closed = new Promise<false>(resolve => { close = resolve; });
       const dismissed = await AdMob.addListener(RewardAdPluginEvents.Dismissed, () => close(false));

@@ -1,7 +1,7 @@
 import { refreshAdConsent } from "./consent";
 import { isAndroid } from "./platform";
+import { AdMob } from "@capacitor-community/admob";
 
-const adMob = () => import("@capacitor-community/admob").then(({ AdMob }) => AdMob);
 let initialized: Promise<void> | undefined;
 let fullscreen = false;
 const MAX_PRELOAD_MS = 25_000;
@@ -38,16 +38,15 @@ export function adPreload(adId: string | undefined, testId: string, rewarded: bo
         console.warn("Ad request blocked by consent status", { rewarded });
         return false;
       }
-      const sdk = await adMob();
-      initialized ??= withLoadDeadline(sdk.initialize()).catch(error => {
+      initialized ??= withLoadDeadline(AdMob.initialize()).catch(error => {
         initialized = undefined;
         throw error;
       });
       await initialized;
       const options = { adId, isTesting: adId === testId };
       const result = await withLoadDeadline(rewarded
-        ? sdk.prepareRewardVideoAd(options)
-        : sdk.prepareInterstitial(options));
+        ? AdMob.prepareRewardVideoAd(options)
+        : AdMob.prepareInterstitial(options));
       loaded = { id: result.adUnitId || adId, at: Date.now() };
       return true;
     })().catch(error => {

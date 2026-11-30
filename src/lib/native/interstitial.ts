@@ -1,5 +1,6 @@
 import { acquireFullscreenAd, adPreload } from "./ad-preload";
 import { isAndroid } from "./platform";
+import { AdMob, InterstitialAdPluginEvents } from "@capacitor-community/admob";
 
 const testUnit = "ca-app-pub-3940256099942544/1033173712";
 const unit = process.env.NEXT_PUBLIC_ADMOB_INTERSTITIAL_ID;
@@ -54,7 +55,6 @@ export async function showInterstitialAtBreak(account: string) {
       void interstitialAd.preload();
       return;
     }
-    const { AdMob, InterstitialAdPluginEvents } = await import("@capacitor-community/admob");
     let finish!: () => void;
     const closed = new Promise<void>(resolve => { finish = resolve; });
     const listeners = [];
