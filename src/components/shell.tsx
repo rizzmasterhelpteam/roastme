@@ -1,7 +1,10 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { chatAccount } from "@/lib/chat-selection";
+import { preloadInterstitialOnOpen, showInterstitialAtBreak } from "@/lib/native/interstitial";
+import { rewardedAd } from "@/lib/native/ad-preload";
 import {
   Flame,
   Swords,
@@ -32,6 +35,22 @@ const nav = [
 export function Shell({ children, websiteLinks }: { children: React.ReactNode; websiteLinks?: React.ReactNode }) {
   const path = usePathname();
   const { state, ready } = useApp();
+  const isChat = path === "/" || path?.startsWith("/chat/");
+  const wasInChat = useRef(isChat);
+  const account = chatAccount(state);
+  useEffect(() => {
+    if (ready && !state.demo && !state.premium) preloadInterstitialOnOpen(account);
+  }, [account, ready, state.demo, state.premium]);
+  useEffect(() => {
+    if (ready && !state.demo && !state.premium && state.credits <= 2)
+      void rewardedAd.preload();
+  }, [ready, state.credits, state.demo, state.premium]);
+  useEffect(() => {
+    const leftChat = wasInChat.current && !isChat;
+    wasInChat.current = isChat;
+    if (leftChat && ready && !state.demo && !state.premium && (path === "/battle" || path === "/settings"))
+      void showInterstitialAtBreak(account);
+  }, [account, isChat, path, ready, state.demo, state.premium]);
   const [creditsOpen, setCreditsOpen] = useState(false);
   const savedCount = state.history.filter((r) => r.saved).length;
 
@@ -49,7 +68,6 @@ export function Shell({ children, websiteLinks }: { children: React.ReactNode; w
     "/auth/callback",
   ].includes(path);
   if (full) return <main className="entry-layout">{children}</main>;
-  const isChat = path === "/" || path?.startsWith("/chat");
   return (
     <div className={`app-layout ${isChat ? "chat-screen-layout" : ""}`}>
       <aside className="sidebar">

@@ -2,7 +2,7 @@ import { appInstanceId } from "@/lib/app-instance";
 import { apiOrigin, SecureSession } from "./platform";
 import { nativeDemo } from "./demo";
 
-const GOOGLE_REWARDED_TEST_AD_UNIT = "ca-app-pub-3940256099942544/5224354917";
+import { acquireFullscreenAd, rewardedAd } from "./ad-preload";
 
 import { registerPlugin } from "@capacitor/core";
 import { browserSupabase } from "@/lib/supabase";
@@ -140,22 +140,34 @@ export async function nativeRequest(
       throw new Error(
         "Rewarded ads are not configured yet. Your free credits reset at 00:00 UTC.",
       );
-    const intent = await request("rewards/intent", {});
-    if (intent.status !== 200) return intent;
-    const { AdMob } = await import("@capacitor-community/admob");
-    const { refreshAdConsent } = await import("./consent");
-    const consent = await refreshAdConsent();
-    if (!consent?.canRequestAds)
-      throw new Error(
-        "An ad can’t be shown right now. Your free credits reset at 00:00 UTC.",
-      );
-    await AdMob.initialize();
-    await AdMob.prepareRewardVideoAd({
-      adId,
-      isTesting: adId === GOOGLE_REWARDED_TEST_AD_UNIT,
-    });
-    await AdMob.showRewardVideoAd();
-    return request("rewards/claim", { intentId: intent.data.intentId });
+    const release = acquireFullscreenAd();
+    if (!release) throw new Error("An ad is already open. Try again shortly.");
+    try {
+      if (!(await rewardedAd.preload()))
+        throw new Error("No rewarded ad is available right now. Try again shortly.");
+      const intent = await request("rewards/intent", {});
+      if (intent.status !== 200) return intent;
+      if (!rewardedAd.take()) throw new Error("The ad expired. Try again shortly.");
+      const { AdMob, RewardAdPluginEvents } = await import("@capacitor-community/admob");
+      let close!: (earned: false) => void;
+      const closed = new Promise<false>(resolve => { close = resolve; });
+      const dismissed = await AdMob.addListener(RewardAdPluginEvents.Dismissed, () => close(false));
+      try {
+        const failed = await AdMob.addListener(RewardAdPluginEvents.FailedToShow, () => close(false));
+        try {
+          const earned = await Promise.race([
+            AdMob.showRewardVideoAd({ adId }).then(() => true),
+            closed,
+          ]);
+          if (!earned) throw new Error("Finish watching the ad to earn credits.");
+          try {
+            return await request("rewards/claim", { intentId: intent.data.intentId });
+          } finally {
+            await closed;
+          }
+        } finally { await failed.remove(); }
+      } finally { await dismissed.remove(); }
+    } finally { release(); }
   }
   return request(path, body);
 }

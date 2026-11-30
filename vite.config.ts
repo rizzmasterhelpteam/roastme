@@ -4,13 +4,21 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "NEXT_PUBLIC_");
+  const rewardedAdUnit = mode === "production"
+    ? "ca-app-pub-7381421031784616/5931980263"
+    : env.NEXT_PUBLIC_ADMOB_REWARDED_ID || "ca-app-pub-3940256099942544/5224354917";
   const publicKeys = [
     "NEXT_PUBLIC_SUPABASE_URL",
     "NEXT_PUBLIC_SUPABASE_ANON_KEY",
     "NEXT_PUBLIC_API_URL",
     "NEXT_PUBLIC_REVENUECAT_ANDROID_KEY",
     "NEXT_PUBLIC_ADMOB_REWARDED_ID",
+    "NEXT_PUBLIC_ADMOB_INTERSTITIAL_ID",
   ];
+  env.NEXT_PUBLIC_ADMOB_REWARDED_ID = rewardedAdUnit;
+  env.NEXT_PUBLIC_ADMOB_INTERSTITIAL_ID = mode === "production"
+    ? "ca-app-pub-7381421031784616/5544967456"
+    : "ca-app-pub-3940256099942544/1033173712";
   return {
     root: path.resolve("native"),
     publicDir: path.resolve("public"),
