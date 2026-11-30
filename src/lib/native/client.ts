@@ -147,16 +147,20 @@ export async function nativeRequest(
         throw new Error("No rewarded ad is available right now. Try again shortly.");
       const intent = await request("rewards/intent", {});
       if (intent.status !== 200) return intent;
-      if (!rewardedAd.take()) throw new Error("The ad expired. Try again shortly.");
+      const loadedAdId = rewardedAd.take();
+      if (!loadedAdId) throw new Error("The ad expired. Try again shortly.");
       const { AdMob, RewardAdPluginEvents } = await import("@capacitor-community/admob");
       let close!: (earned: false) => void;
       const closed = new Promise<false>(resolve => { close = resolve; });
       const dismissed = await AdMob.addListener(RewardAdPluginEvents.Dismissed, () => close(false));
       try {
-        const failed = await AdMob.addListener(RewardAdPluginEvents.FailedToShow, () => close(false));
+        const failed = await AdMob.addListener(RewardAdPluginEvents.FailedToShow, error => {
+          console.warn("Rewarded ad could not be shown", error);
+          close(false);
+        });
         try {
           const earned = await Promise.race([
-            AdMob.showRewardVideoAd({ adId }).then(() => true),
+            AdMob.showRewardVideoAd({ adId: loadedAdId }).then(() => true),
             closed,
           ]);
           if (!earned) throw new Error("Finish watching the ad to earn credits.");
@@ -171,4 +175,3 @@ export async function nativeRequest(
   }
   return request(path, body);
 }
-

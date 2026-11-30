@@ -47,26 +47,34 @@ export async function showInterstitialAtBreak(account: string) {
   const release = acquireFullscreenAd();
   if (!release) return;
   try {
-    const { current, save } = schedule(account);
+    const { current } = schedule(account);
     if (!current.pending) return;
-    if (!interstitialAd.take()) {
+    const loadedAdId = interstitialAd.take();
+    if (!loadedAdId) {
       void interstitialAd.preload();
       return;
     }
     const { AdMob, InterstitialAdPluginEvents } = await import("@capacitor-community/admob");
     let finish!: () => void;
     const closed = new Promise<void>(resolve => { finish = resolve; });
-    const dismissed = await AdMob.addListener(InterstitialAdPluginEvents.Dismissed, finish);
+    const listeners = [];
     try {
-      const failed = await AdMob.addListener(InterstitialAdPluginEvents.FailedToShow, finish);
-      try {
-        await AdMob.showInterstitial({ adId: unit });
+      listeners.push(await AdMob.addListener(InterstitialAdPluginEvents.Dismissed, finish));
+      listeners.push(await AdMob.addListener(InterstitialAdPluginEvents.FailedToShow, error => {
+        console.warn("AdMob rejected interstitial display", error);
+        finish();
+      }));
+      let counted = false;
+      listeners.push(await AdMob.addListener(InterstitialAdPluginEvents.Showed, () => {
+        if (counted) return;
+        counted = true;
         const latest = schedule(account);
         if (latest.current.day === current.day)
           latest.save({ ...latest.current, pending: Math.max(0, latest.current.pending - 1) });
-        await closed;
-      } finally { await failed.remove(); }
-    } finally { await dismissed.remove(); }
+      }));
+      await AdMob.showInterstitial({ adId: loadedAdId });
+      await closed;
+    } finally { await Promise.allSettled(listeners.map(listener => listener.remove())); }
   } catch (error) { console.warn("Interstitial ad could not be shown", error); }
   finally { release(); }
 }
