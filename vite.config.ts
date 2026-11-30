@@ -4,9 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "NEXT_PUBLIC_");
-  const rewardedAdUnit = mode === "production"
-    ? "ca-app-pub-7381421031784616/5931980263"
-    : env.NEXT_PUBLIC_ADMOB_REWARDED_ID || "ca-app-pub-3940256099942544/5224354917";
+  const useTestAds = env.NEXT_PUBLIC_ADMOB_TEST_ADS !== "false" || mode !== "production";
   const publicKeys = [
     "NEXT_PUBLIC_SUPABASE_URL",
     "NEXT_PUBLIC_SUPABASE_ANON_KEY",
@@ -15,10 +13,12 @@ export default defineConfig(({ mode }) => {
     "NEXT_PUBLIC_ADMOB_REWARDED_ID",
     "NEXT_PUBLIC_ADMOB_INTERSTITIAL_ID",
   ];
-  env.NEXT_PUBLIC_ADMOB_REWARDED_ID = rewardedAdUnit;
-  env.NEXT_PUBLIC_ADMOB_INTERSTITIAL_ID = mode === "production"
-    ? "ca-app-pub-7381421031784616/5544967456"
-    : "ca-app-pub-3940256099942544/1033173712";
+  env.NEXT_PUBLIC_ADMOB_REWARDED_ID = useTestAds
+    ? "ca-app-pub-3940256099942544/5224354917"
+    : "ca-app-pub-7381421031784616/5931980263";
+  env.NEXT_PUBLIC_ADMOB_INTERSTITIAL_ID = useTestAds
+    ? "ca-app-pub-3940256099942544/1033173712"
+    : "ca-app-pub-7381421031784616/5544967456";
   return {
     root: path.resolve("native"),
     publicDir: path.resolve("public"),
