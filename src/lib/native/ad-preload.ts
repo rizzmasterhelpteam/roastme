@@ -41,6 +41,22 @@ export function adPreload(adId: string | undefined, testId: string, rewarded: bo
   }
   return {
     preload,
+    async waitForAd(timeoutMs = 15_000) {
+      const deadline = Date.now() + timeoutMs;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<false>(resolve => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      });
+      try {
+        while (Date.now() < deadline) {
+          if (await Promise.race([preload(), timeout])) return true;
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return false;
+          await new Promise(resolve => setTimeout(resolve, Math.min(2000, remaining)));
+        }
+        return false;
+      } finally { clearTimeout(timer); }
+    },
     take() {
       if (!ready()) return false;
       loadedAt = 0;
@@ -54,3 +70,4 @@ export const rewardedAd = adPreload(
   "ca-app-pub-3940256099942544/5224354917",
   true,
 );
+

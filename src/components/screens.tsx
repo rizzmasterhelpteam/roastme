@@ -245,7 +245,7 @@ export function OutOfCredits({ close }: { close: () => void }) {
               )}
             </span>
             <span>
-              <b>{busy ? "Checking your reward…" : "Watch an ad"}</b>
+              <b>{busy ? "Finding an ad…" : "Watch an ad"}</b>
               <small>Earn 5 credits after watching</small>
             </span>
             <ChevronRight size={17} />
@@ -1012,7 +1012,7 @@ function InstaChatScreen({
               <p>No credits left. Keep the roasts coming.</p>
               <div className="chat-credit-offer-actions">
                 <button type="button" onClick={() => setPremiumOpen(true)}><b>Go Premium</b><small>Unlimited roasts</small></button>
-                {isNative() && <button type="button" disabled={adBusy} onClick={() => void runAd(async () => { await api("rewards/ad", {}); toast("5 credits added."); })}><b>{adBusy ? "Loading…" : "Watch an ad"}</b><small>+5 credits</small></button>}
+                {isNative() && <button type="button" disabled={adBusy} onClick={() => void runAd(async () => { await api("rewards/ad", {}); toast("5 credits added."); })}><b>{adBusy ? "Finding an ad…" : "Watch an ad"}</b><small>+5 credits</small></button>}
               </div>
               <small>Free credits reset at 00:00 UTC.</small>
             </div>
@@ -3222,7 +3222,7 @@ function Rewards() {
             }
           >
             <Clapperboard size={17} />
-            Watch an ad · +5 credits
+            {busy ? "Finding an ad…" : "Watch an ad · +5 credits"}
           </Button>
           <small>
             {isNative() && process.env.NEXT_PUBLIC_ADMOB_REWARDED_ID

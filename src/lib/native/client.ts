@@ -143,7 +143,7 @@ export async function nativeRequest(
     const release = acquireFullscreenAd();
     if (!release) throw new Error("An ad is already open. Try again shortly.");
     try {
-      if (!(await rewardedAd.preload()))
+      if (!(await rewardedAd.waitForAd()))
         throw new Error("No rewarded ad is available right now. Try again shortly.");
       const intent = await request("rewards/intent", {});
       if (intent.status !== 200) return intent;
@@ -171,3 +171,4 @@ export async function nativeRequest(
   }
   return request(path, body);
 }
+
