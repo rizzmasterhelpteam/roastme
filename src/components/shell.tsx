@@ -1,7 +1,9 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { chatAccount } from "@/lib/chat-selection";
+import { preloadInterstitialOnOpen, showInterstitialAtBreak } from "@/lib/native/interstitial";
 import {
   Flame,
   Swords,
@@ -21,6 +23,7 @@ import { useApp } from "./app-provider";
 import { Portrait } from "./art";
 import { Controls } from "./controls";
 import { OutOfCredits } from "./screens";
+import { BlogNavigationLink } from "@/components/website/blog-navigation";
 
 const nav = [
   { href: "/", label: "Roast room", icon: Flame },
@@ -31,7 +34,33 @@ const nav = [
 export function Shell({ children, websiteLinks }: { children: React.ReactNode; websiteLinks?: React.ReactNode }) {
   const path = usePathname();
   const { state, ready } = useApp();
+  const isChat = path === "/" || path?.startsWith("/chat/");
+  const wasInChat = useRef(isChat);
+  const account = chatAccount(state);
+  useEffect(() => {
+    if (!ready || state.demo || state.premium) return;
+    const preload = () => {
+      if (document.visibilityState !== "visible") return;
+      preloadInterstitialOnOpen(account);
+    };
+    preload();
+    const timer = window.setInterval(preload, 60_000);
+    document.addEventListener("visibilitychange", preload);
+    window.addEventListener("online", preload);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", preload);
+      window.removeEventListener("online", preload);
+    };
+  }, [account, ready, state.demo, state.premium]);
+  useEffect(() => {
+    const leftChat = wasInChat.current && !isChat;
+    wasInChat.current = isChat;
+    if (leftChat && ready && !state.demo && !state.premium && (path === "/battle" || path === "/settings"))
+      void showInterstitialAtBreak(account);
+  }, [account, isChat, path, ready, state.demo, state.premium]);
   const [creditsOpen, setCreditsOpen] = useState(false);
+  useEffect(() => setCreditsOpen(false), [path]);
   const savedCount = state.history.filter((r) => r.saved).length;
 
   useEffect(() => {
@@ -48,7 +77,6 @@ export function Shell({ children, websiteLinks }: { children: React.ReactNode; w
     "/auth/callback",
   ].includes(path);
   if (full) return <main className="entry-layout">{children}</main>;
-  const isChat = path === "/" || path?.startsWith("/chat");
   return (
     <div className={`app-layout ${isChat ? "chat-screen-layout" : ""}`}>
       <aside className="sidebar">
@@ -87,6 +115,7 @@ export function Shell({ children, websiteLinks }: { children: React.ReactNode; w
               )}
             </Link>
           ))}
+          <BlogNavigationLink active={path === "/blog"} />
         </nav>
         <div className="sidebar-premium">
           <div className="mini-crown">
@@ -153,7 +182,7 @@ export function Shell({ children, websiteLinks }: { children: React.ReactNode; w
               >
                 <Coins size={17} />
                 <b>{ready ? (state.premium ? "∞" : state.credits) : "—"}</b>
-                <span>credits</span>
+                <span>{state.credits === 1 && !state.premium ? "credit" : "credits"}</span>
               </button>
               <Link
                 href="/profile"
@@ -217,7 +246,7 @@ export function Shell({ children, websiteLinks }: { children: React.ReactNode; w
           </footer>
         )}
       </div>
-      <nav className="mobile-nav">
+      <nav className="mobile-nav" aria-label="Main navigation">
         <Link
           href="/"
           className={path === "/" || path.startsWith("/chat") ? "active" : ""}
@@ -231,6 +260,10 @@ export function Shell({ children, websiteLinks }: { children: React.ReactNode; w
         >
           <Swords size={20} />
           <span>Battle</span>
+        </Link>
+        <Link href="/saved" className={path === "/saved" ? "active" : ""}>
+          <Heart size={20} />
+          <span>Saved</span>
         </Link>
         <Link
           href="/settings"

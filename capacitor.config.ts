@@ -1,13 +1,14 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 const config: CapacitorConfig = {
-  appId: "ai.roastme.app",
+  appId: "com.roastmeai.vantalum",
   appName: "Roast Me AI",
   webDir: "dist-native",
+  loggingBehavior: "none",
   server: { androidScheme: "https", hostname: "localhost" },
   android: {
     backgroundColor: "#000000",
     allowMixedContent: false,
-    webContentsDebuggingEnabled: true,
+    webContentsDebuggingEnabled: false,
   },
   plugins: {
     SplashScreen: {

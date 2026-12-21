@@ -1,0 +1,506 @@
+/* Phone surfaces share one palette, with the active character supplying the glow. */
+html.native-app:not([data-theme="light"]) {
+  --bg: #100e19;
+  --surface: #1b1828;
+  --surface2: #282338;
+  --line: #383247;
+  --text: #fff9f6;
+  --muted: #bfb7cc;
+  --orange: #ff976f;
+  --pink: #ffa184;
+  --violet: #caacff;
+  --action: linear-gradient(108deg, #ff805b, #ffb951);
+  --action-text: #281216;
+  --bar: #15121f;
+  --coin: #ffd074;
+  --tint: #392327;
+}
+html.native-app[data-theme="light"] {
+  --bg: #fff9f4;
+  --surface: #fff;
+  --surface2: #f6ece6;
+  --line: #e5d9d0;
+  --action: linear-gradient(108deg, #a62b20, #b54117);
+  --action-text: white;
+  --bar: #fffaf7;
+  --coin: #815005;
+  --tint: #ffe5da;
+}
+html.native-app body,
+.native-app :is(.workspace, .screen-root, .page-content, .page-grid) {
+  background: var(--bg);
+  color: var(--text);
+}
+html.native-app .app-startup {
+  background: var(--bg) !important;
+  color: var(--text) !important;
+}
+.startup-wait {
+  color: var(--muted);
+  font-size: 15px;
+}
+html.native-app :is(.topbar, .insta-header, .mobile-nav) {
+  background: var(--bar);
+  border-color: var(--line);
+}
+html.native-app .mobile-brand {
+  font-size: 18px;
+  font-weight: 850;
+}
+html.native-app .mobile-brand b {
+  color: var(--orange);
+}
+html.native-app .mobile-nav {
+  height: calc(66px + var(--safe-bottom));
+  padding: 5px 8px var(--safe-bottom);
+}
+html.native-app .mobile-nav > a {
+  color: var(--muted);
+  flex: 1;
+  gap: 4px;
+  font-weight: 550;
+}
+html.native-app .mobile-nav > a > span {
+  font-size: 11px;
+}
+html.native-app .mobile-nav > a.active {
+  color: var(--orange);
+  font-weight: 750;
+}
+html.native-app .mobile-nav > a svg {
+  width: 48px;
+  height: 28px;
+  padding: 3px;
+  border-radius: 20px;
+  filter: none;
+}
+html.native-app .mobile-nav > a.active svg {
+  background: var(--tint);
+  filter: none;
+}
+html.native-app .btn {
+  border-radius: 15px;
+  min-height: 48px;
+  font-weight: 750;
+}
+html.native-app .btn.btn-primary,
+html.native-app .btn.btn-primary:hover:not(:disabled),
+html.native-app .insta-send-btn.active {
+  background: var(--action);
+  border: 0;
+  color: var(--action-text);
+  box-shadow: none;
+}
+html.native-app :is(button, a).btn:active {
+  transform: scale(0.985);
+}
+html.native-app :is(button, a):focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 2px;
+}
+html.native-app .credit-badge {
+  color: var(--coin);
+  background: var(--surface2);
+  border-color: transparent;
+  min-height: 38px;
+}
+html.native-app .top-actions > a {
+  width: 40px;
+  height: 40px;
+  color: var(--text);
+  background: var(--surface2);
+}
+html.native-app .insta-header {
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding-inline: 12px;
+}
+.native-app .insta-header-left {
+  width: auto;
+  min-width: 0;
+  gap: 8px;
+}
+.native-app .insta-header-right {
+  display: flex;
+  width: auto;
+  gap: 6px;
+  flex: none;
+}
+html.native-app
+  .insta-header-right
+  :is(.insta-heart-nav-btn, .insta-account-btn) {
+  display: none;
+}
+html.native-app .insta-header-right > button {
+  border: 0;
+  border-radius: 15px;
+  height: 42px;
+  width: auto;
+  min-height: 42px;
+  min-width: 42px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+html.native-app .insta-header-right .insta-icon-btn {
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+}
+html.native-app .insta-header-right .insta-heat-btn {
+  background: var(--tint);
+  color: var(--orange);
+}
+html.native-app .insta-story-ring {
+  background: var(--surface2);
+  border-color: var(--persona-color);
+  box-shadow: none;
+}
+.native-app .insta-sparkle-badge {
+  display: none;
+}
+.native-app .insta-dropdown-btn {
+  max-width: 100%;
+}
+.native-app .insta-persona-name {
+  font-size: 16px;
+}
+.native-app .insta-online-status {
+  font-size: 11px;
+}
+.native-app .insta-chat-viewport:has(.insta-profile-intro) {
+  background: radial-gradient(
+    ellipse 65% 45% at 50% 29%,
+    color-mix(in srgb, var(--persona-color) 16%, transparent),
+    transparent
+  );
+}
+.native-app .insta-profile-intro {
+  margin: auto;
+  padding: clamp(8px, 4vh, 45px) 2px 10px;
+  width: 100%;
+}
+html.native-app .insta-intro-avatar-ring {
+  padding: 0;
+  margin: 0 0 10px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.native-app .insta-intro-avatar-ring .portrait {
+  width: clamp(110px, 20vh, 190px);
+  height: clamp(110px, 20vh, 190px);
+  border-radius: 0;
+  border: 0;
+  background-color: transparent;
+  filter: drop-shadow(0 6px 16px #10071733);
+}
+.native-app .insta-profile-intro h2 {
+  font-size: 30px;
+  font-weight: 900;
+  letter-spacing: -1px;
+}
+html.native-app .insta-intro-tagline {
+  color: var(--muted);
+  font-size: 15px;
+}
+.native-app .insta-starter-section {
+  margin-top: 26px;
+  width: 100%;
+}
+html.native-app .insta-starter-title {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.7px;
+  text-align: center;
+}
+html.native-app .insta-starter-chips .insta-chip {
+  font-size: 14px;
+  font-weight: 550;
+  min-height: 68px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  padding: 12px 14px;
+  border-radius: 16px;
+}
+html.native-app .insta-chip:active {
+  border-color: var(--orange);
+}
+html.native-app .insta-user-bubble {
+  background: var(--tint);
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: 20px 20px 5px 20px;
+}
+html.native-app .insta-assistant-bubble {
+  background: var(--surface);
+  color: var(--text);
+  border: 0;
+  box-shadow: none;
+  border-radius: 5px 20px 20px;
+}
+html.native-app .insta-assistant-bubble p {
+  color: var(--text);
+  line-height: 1.55;
+  font-size: 16px;
+}
+html.native-app .insta-msg-author {
+  color: var(--orange);
+  font-size: 13px;
+}
+html.native-app
+  :is(
+    .insta-msg-time,
+    .roast-actions button,
+    .roast-actions a,
+    .roast-actions summary
+  ) {
+  color: var(--muted);
+}
+html.native-app .insta-composer-footer {
+  padding: 9px 12px !important;
+  background: var(--bar) !important;
+  border-color: var(--line);
+}
+html.native-app .insta-input-container {
+  min-height: 44px !important;
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+}
+html.native-app .insta-input-container textarea::placeholder {
+  color: var(--muted);
+}
+html.native-app :is(.insta-media-btn, .insta-send-btn) {
+  width: 44px !important;
+  min-height: 44px !important;
+  max-height: 44px !important;
+  height: 44px !important;
+  border: 0;
+  background: var(--surface2);
+  color: var(--text);
+}
+html.native-app .insta-send-btn svg {
+  width: 19px;
+  height: 19px;
+}
+html.native-app
+  :is(
+    .insta-dropdown-panel,
+    .modal,
+    .settings-panel,
+    .saved-roast-card,
+    .premium-benefits,
+    .plan-option,
+    .credit-modal-option,
+    .credit-modal-balance,
+    .subscription-status,
+    .chat-credit-offer
+  ) {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+html.native-app .insta-dropdown-item.selected,
+html.native-app .plan-option.selected {
+  background: var(--tint);
+  border-color: var(--orange);
+}
+html.native-app .settings-panel {
+  overflow: hidden;
+}
+html.native-app .settings-row {
+  min-height: 54px;
+  border-color: var(--line);
+  padding-inline: 15px;
+}
+html.native-app .settings-row b {
+  font-size: 15px;
+}
+html.native-app .settings-row > svg:first-child,
+html.native-app .premium-page h1 em {
+  color: var(--orange);
+}
+html.native-app .settings-group > h3 {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 1px;
+  margin: 18px 4px 9px;
+}
+html.native-app .settings-switch.on::before {
+  background: #bf4c2a;
+  border-color: #e58361;
+}
+html.native-app .account-roast-controls > summary {
+  padding: 16px;
+  font-size: 15px;
+}
+html.native-app :is(.saved-page, .account-settings-page) > .back-link {
+  display: none;
+}
+html.native-app .page-heading h1 {
+  font-size: 29px;
+  font-weight: 820;
+  letter-spacing: -0.9px;
+}
+html.native-app .modal {
+  border-radius: 24px;
+  padding: 20px;
+  max-height: calc(95dvh - var(--safe-bottom) - var(--safe-top));
+}
+html.native-app .modal-head {
+  margin-bottom: 12px;
+}
+html.native-app .modal .premium-page {
+  padding: 0;
+}
+html.native-app .premium-page .premium-benefits {
+  padding: 14px;
+  background: var(--surface2);
+}
+html.native-app .premium-benefits > div {
+  font-size: 14px;
+  color: var(--text);
+}
+html.native-app .premium-benefits svg,
+html.native-app .premium-page .premium-crown {
+  color: var(--coin);
+}
+html.native-app
+  :is(
+    .paywall-note,
+    .premium-free-summary,
+    .credit-modal-reset,
+    .paywall-links > *
+  ) {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+html.native-app .paywall-note button {
+  text-decoration: underline;
+  color: var(--orange);
+}
+html.native-app .plan-option b {
+  font-size: clamp(15px, 4.5vw, 20px);
+  overflow-wrap: anywhere;
+}
+html.native-app .plan-option:disabled {
+  opacity: 0.65;
+}
+html.native-app .entry-layout:has(.onboarding-card) {
+  padding: var(--safe-top) 0 var(--safe-bottom);
+  min-height: 0;
+  display: block;
+}
+html.native-app .onboarding-card.entry-card {
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 14px 24px 20px;
+}
+html.native-app .onboarding-card .signin-hero {
+  width: min(100%, 36vh);
+}
+html.native-app
+  .onboarding-card
+  :is(h1 em, .onboarding-kicker, .onboarding-step-icon) {
+  color: #ffab73;
+}
+html.native-app .onboarding-card .carousel-dots button.active::after {
+  background: #ff9967;
+  box-shadow: none;
+}
+html.native-app .onboarding-detail {
+  border-color: #41334f;
+  background: #201a32;
+}
+html.native-app .onboarding-footnote {
+  font-size: 11px;
+}
+@media (max-width: 360px) {
+  html.native-app .insta-header {
+    padding-inline: 8px;
+  }
+  html.native-app .insta-header-right > button {
+    padding-inline: 6px;
+  }
+  .native-app .insta-header-right {
+    gap: 3px;
+  }
+}
+@media (max-height: 480px) {
+  .native-app .insta-profile-intro {
+    padding-top: 8px;
+  }
+  .native-app .insta-intro-avatar-ring .portrait {
+    width: 78px;
+    height: 78px;
+  }
+}
+
+html.native-app .insta-intro-avatar-ring .portrait {
+  mask-image: radial-gradient(ellipse 54% 54%, black 65%, transparent 99%);
+}
+html.native-app:not([data-theme="light"]) .insta-intro-avatar-ring .portrait {
+  mix-blend-mode: screen;
+  filter: none;
+}
+html.native-app .credit-badge span {
+  color: inherit;
+  opacity: 1;
+  font-size: 12px;
+}
+html.native-app .onboarding-card .signin-hero {
+  margin: 0 auto 12px;
+}
+html.native-app .entry-layout:has(:is(.signin-card, .onboarding-card)) {
+  background: #09091e;
+  height: 100%;
+}
+html.native-app .signin-card.entry-card h1 em {
+  color: #ffab73;
+}
+html.native-app .signin-card .google-button.btn {
+  background: white;
+  color: #17111d;
+}
+html.native-app .signin-card .signin-consent {
+  background: #1b1828;
+  border-color: #4a3a56;
+}
+html.native-app .signin-card .auth-buttons .btn-outline {
+  color: #fff;
+  background: #221b31;
+  border-color: #493651;
+}
+html.native-app .signin-card .auth-buttons button {
+  min-height: 52px;
+}
+html.native-app .toast {
+  font-size: 14px;
+  bottom: calc(116px + var(--safe-bottom));
+}
+html.native-app .toast button {
+  min-width: 36px;
+  margin-left: auto;
+}
+html.native-app .saved-card-prompt {
+  font-size: 13px;
+}
+html.native-app .history-card {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line);
+  overflow-wrap: anywhere;
+}
+html.native-app .history-card > div {
+  min-width: 0;
+}
+html.native-app .screen-narrow {
+  flex-shrink: 0;
+}
+html.native-app .screen-narrow.saved-page {
+  flex-shrink: 1;
+}

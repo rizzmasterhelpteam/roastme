@@ -19,6 +19,20 @@ import "@/app/globals.css";
 import "./native.css";
 import "@/app/modern.css";
 import "@/app/light.css";
+import "./room.css";
+
+const launch = document.getElementById("launch");
+const root = document.getElementById("root")!;
+if (launch) {
+  root.inert = true;
+  const finish = () => {
+    root.inert = false;
+    launch.remove();
+  };
+  const animation = launch.getAnimations()[0];
+  if (animation) void animation.finished.then(finish, finish);
+  else finish();
+}
 
 function NativeApp() {
   const location = useLocation(),
@@ -133,7 +147,7 @@ function NativeApp() {
     </MotionConfig>
   );
 }
-createRoot(document.getElementById("root")!).render(
+createRoot(root).render(
   <BrowserRouter>
     <NativeApp />
   </BrowserRouter>,

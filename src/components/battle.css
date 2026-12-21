@@ -1,0 +1,389 @@
+.arena {
+  width: min(100%, 620px);
+  margin: 0 auto;
+  padding: 16px 18px 26px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  --gold: #ffc268;
+  --accent: #ff9470;
+}
+html[data-theme="light"] .arena {
+  --accent: #a43621;
+  --gold: #894409;
+}
+.arena :is(h1, h2, h3, p, blockquote) {
+  margin: 0;
+}
+.arena-heading,
+.arena-heading span,
+.arena-levels,
+.arena-topic,
+.lineup,
+.arena-meter,
+.arena-meter span,
+.arena-line b,
+.arena-exit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.arena-heading {
+  margin-bottom: 14px;
+}
+.arena-heading h1 {
+  font-size: clamp(24px, 7.5vw, 34px);
+  font-weight: 900;
+  letter-spacing: -1.2px;
+}
+.arena-heading em {
+  color: var(--accent);
+}
+.arena-heading span {
+  font-size: 12px;
+  color: var(--gold);
+  white-space: nowrap;
+  font-weight: 700;
+}
+.arena-heading button,
+.arena-topic button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+.arena-heading strong {
+  font-size: 14px;
+  text-align: center;
+}
+.challenger,
+.scoreboard {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  color: white;
+  border-radius: 22px;
+  background:
+    radial-gradient(
+      circle at 86% 85%,
+      color-mix(in srgb, var(--rival) 14%, #180d25),
+      transparent 53%
+    ),
+    linear-gradient(115deg, #281934 25%, #251433);
+  border: 1px solid #ffffff22;
+}
+.challenger::before,
+.scoreboard::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 54%;
+  z-index: -1;
+  transform: skew(-18deg);
+  background: repeating-linear-gradient(
+    90deg,
+    #fff1 0 8%,
+    transparent 8% 12%,
+    #fff1 12% 13%,
+    transparent 13% 26%
+  );
+}
+.challenger {
+  min-height: 148px;
+  padding: 17px;
+  display: flex;
+  align-items: center;
+}
+.challenger > div:first-child {
+  width: 60%;
+}
+.challenger small {
+  color: var(--rival);
+  font-weight: 800;
+  letter-spacing: 1.6px;
+  font-size: 10px;
+}
+.challenger h2 {
+  font-size: 25px;
+  font-weight: 850;
+  letter-spacing: -0.8px;
+  margin: 2px 0 5px;
+}
+.challenger p {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #fcf0ff;
+}
+.arena .challenger .portrait,
+.arena .scoreboard .portrait {
+  position: absolute;
+  width: 46%;
+  height: 109%;
+  right: -2%;
+  bottom: -5%;
+  z-index: -1;
+  border-radius: 0;
+  background-position: bottom center !important;
+  mask-image: radial-gradient(
+    ellipse 50% 67% at 50% 60%,
+    #000 64%,
+    transparent 100%
+  );
+  mix-blend-mode: screen;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .challenger .portrait,
+  .arena-verdict,
+  .arena form {
+    animation: step-in 0.32s ease-out both;
+  }
+}
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.lineup {
+  margin: 13px 0 18px;
+  gap: 3px;
+}
+.lineup button {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: clamp(10px, 2.85vw, 13px);
+  font-weight: 600;
+}
+.arena .lineup .portrait {
+  width: min(100%, 52px);
+  aspect-ratio: 1;
+  height: auto;
+  border-radius: 50%;
+  margin: 0 auto 5px;
+  background-color: var(--surface2);
+  border: 2px solid transparent;
+}
+.lineup [aria-pressed="true"] .portrait {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 3px var(--accent);
+}
+.lineup [aria-pressed="true"] {
+  color: var(--accent);
+}
+.arena label,
+.arena h3 {
+  font-size: 14px;
+  font-weight: 700;
+  display: block;
+  margin: 0 0 8px;
+}
+.arena-topic {
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  margin-bottom: 16px;
+  padding: 0 4px 0 12px;
+  color: var(--accent);
+}
+.arena-topic:focus-within {
+  border-color: var(--accent);
+}
+.arena .arena-topic input#topic {
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  padding: 0;
+  color: var(--text);
+}
+.arena-levels {
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.arena-levels button {
+  flex: 1;
+  border-radius: 14px;
+  padding: 0 3px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 650;
+  border: 1px solid var(--line);
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  height: 46px;
+}
+.arena-levels button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.arena-note,
+.arena-rules,
+.arena p,
+.arena-meter {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.arena-note,
+.arena-rules {
+  text-align: center;
+  margin-top: 10px;
+}
+.arena-rules summary {
+  padding: 10px;
+  cursor: pointer;
+  font-weight: 650;
+}
+.arena-rules p {
+  text-align: left;
+  margin: 8px 0;
+}
+.arena .challenger p {
+  color: #f7eefa;
+}
+.arena .scoreboard {
+  display: flex;
+  justify-content: space-evenly;
+  align-items: center;
+  padding: 14px 22% 14px 4px;
+  text-align: center;
+}
+.arena .scoreboard .portrait {
+  width: 26%;
+}
+.scoreboard div {
+  font-weight: 700;
+  font-size: 13px;
+  min-width: 32%;
+}
+.scoreboard b {
+  display: block;
+  font-size: 34px;
+  font-weight: 900;
+  line-height: 1.15;
+}
+.scoreboard i {
+  color: #ffbe73;
+  font-weight: 900;
+  font-size: 20px;
+}
+.arena-exit {
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.arena-exit button,
+.arena-verdict > button:not(.btn) {
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--accent);
+  font-weight: 700;
+}
+.arena-line,
+.arena blockquote {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 14px 16px;
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: left;
+  margin: 14px 0;
+}
+.arena-line b {
+  color: var(--accent);
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.arena-line b span,
+.arena-verdict > svg {
+  color: var(--gold);
+}
+.arena h2 {
+  font-size: 22px;
+  letter-spacing: -0.6px;
+}
+.arena-hooks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+.arena-hooks span {
+  background: var(--surface2);
+  border-radius: 8px;
+  padding: 5px 9px;
+  color: var(--text);
+  font-size: 13px;
+}
+.arena form textarea {
+  width: 100%;
+  resize: vertical;
+  display: block;
+  padding: 12px;
+  line-height: 1.4;
+  border: 1px solid var(--line);
+}
+.arena-meter {
+  margin: 8px 0 14px;
+}
+.arena-meter b,
+.arena-meter span:has(svg) {
+  color: var(--gold);
+}
+.arena-verdict {
+  text-align: center;
+  padding-top: 18px;
+}
+.arena-verdict > svg {
+  margin: 0 auto 6px;
+}
+.arena-verdict .btn {
+  margin-top: 12px;
+}
+.arena .btn {
+  min-height: 50px;
+  font-size: 16px;
+}
+.arena [role="alert"] {
+  color: var(--accent);
+  padding-bottom: 12px;
+}
+@media (max-width: 350px) {
+  .arena {
+    padding-inline: 12px;
+  }
+  .arena-heading span {
+    font-size: 10px;
+  }
+  .arena-levels button {
+    font-size: 13px;
+  }
+}
+
+.arena-verdict h1 {
+  font-size: 28px;
+  font-weight: 900;
+  margin: 4px 0;
+  letter-spacing: -1px;
+}
+.arena-heading .battle-round-pill {
+  background: var(--surface2);
+  border-color: var(--line);
+}
+.arena .arena-line,
+.arena-verdict blockquote {
+  border: 1px solid var(--line);
+}
+.arena form button {
+  margin-bottom: 4px;
+}

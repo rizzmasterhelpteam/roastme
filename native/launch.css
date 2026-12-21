@@ -1,0 +1,211 @@
+#launch {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 2147483647;
+  overflow: hidden;
+  background: radial-gradient(
+    ellipse at 50% 42%,
+    #2c1221 0%,
+    #1c1123 44%,
+    #0e0b16 78%
+  );
+  animation: curtain 4s ease-in-out both;
+}
+.ignition {
+  position: relative;
+  width: min(90vw, 65vh, 480px);
+  text-align: center;
+}
+.ignition img {
+  width: 66%;
+  height: auto;
+  position: relative;
+  margin: auto;
+  display: block;
+  mix-blend-mode: screen;
+  mask-image: radial-gradient(ellipse 55% 54%, #000 67%, transparent 99%);
+  animation: ignite 4s both;
+}
+.burst {
+  position: absolute;
+  width: 160%;
+  aspect-ratio: 1;
+  left: -30%;
+  top: 0;
+  background: repeating-conic-gradient(
+    #ff87371c 0 5deg,
+    transparent 6deg 16deg
+  );
+  mask-image: radial-gradient(closest-side, black 25%, transparent 100%);
+  animation: rays 4s both;
+}
+.wordmark {
+  position: relative;
+  margin-top: 4%;
+  color: #fff7ee;
+  font:
+    italic 1000 min(13vw, 9.4vh, 70px)/1.15 system-ui,
+    sans-serif;
+  letter-spacing: -0.065em;
+  white-space: nowrap;
+  text-shadow:
+    0 5px 0 #7f2434,
+    0 9px 30px #ff521859;
+  animation: title-hit 4s both;
+}
+.wordmark b {
+  color: #ffb43d;
+  font-weight: 1000;
+}
+.embers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.embers i {
+  position: absolute;
+  bottom: 20%;
+  left: 5%;
+  background: #ffd567;
+  width: 4px;
+  height: 10px;
+  border-radius: 100%;
+  box-shadow: 0 0 8px 2px #ff561e;
+  animation: rise 2.3s ease-out infinite both;
+}
+.embers i:nth-child(2) {
+  left: 21%;
+  animation-delay: -0.7s;
+}
+.embers i:nth-child(3) {
+  left: 90%;
+  animation-delay: -1s;
+}
+.embers i:nth-child(4) {
+  left: 70%;
+  animation-delay: -1.7s;
+}
+.embers i:nth-child(5) {
+  left: 10%;
+  animation-delay: -1.9s;
+}
+.embers i:nth-child(6) {
+  left: 78%;
+  animation-delay: -0.3s;
+}
+.embers i:nth-child(7) {
+  left: 35%;
+  animation-delay: -1.3s;
+}
+.embers i:nth-child(8) {
+  left: 99%;
+  animation-delay: -2.2s;
+}
+.fuse {
+  margin: 12% auto 0;
+  width: 38%;
+  height: 4px;
+  border-radius: 8px;
+  background: #ffffff1a;
+  overflow: hidden;
+}
+.fuse::after {
+  content: "";
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #fd5045, #ffcc59);
+  transform-origin: left;
+  animation: burn 4s both;
+}
+@keyframes curtain {
+  0%,
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes burn {
+  0% {
+    transform: scaleX(0);
+  }
+  88%,
+  100% {
+    transform: scaleX(1);
+  }
+}
+@keyframes rays {
+  from {
+    transform: translateY(-30%) rotate(-22deg) scale(0.35);
+  }
+  to {
+    transform: translateY(-30%) rotate(28deg) scale(1.28);
+  }
+}
+@keyframes ignite {
+  0% {
+    opacity: 0;
+    transform: translateY(24%) scale(0.2) rotate(-12deg);
+  }
+  17% {
+    opacity: 1;
+    transform: translateY(-3%) scale(1.07) rotate(3deg);
+  }
+  28% {
+    transform: scale(1) rotate(-2deg);
+  }
+  60% {
+    transform: translateY(-4%) rotate(2deg);
+  }
+  85% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  100% {
+    transform: scale(1.17);
+  }
+}
+@keyframes title-hit {
+  0%,
+  14% {
+    opacity: 0;
+    transform: translateY(70%) scale(0.75);
+  }
+  27% {
+    opacity: 1;
+    transform: rotate(-5deg) scale(1.08);
+  }
+  36%,
+  100% {
+    transform: rotate(-3deg);
+  }
+}
+@keyframes rise {
+  0% {
+    opacity: 0;
+  }
+  22% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(18px, -48vh) rotate(33deg) scale(0.2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #launch {
+    animation-duration: 4s !important;
+  }
+  #launch .ignition *,
+  .fuse::after {
+    animation: none;
+  }
+  .embers,
+  .burst,
+  .fuse {
+    display: none;
+  }
+}

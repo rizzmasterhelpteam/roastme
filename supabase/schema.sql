@@ -244,3 +244,238 @@ create index if not exists reports_owner on public.reports(user_id);
 create index if not exists sessions_persona on public.roast_sessions(persona_id);
 create index if not exists saved_message on public.saved_roasts(message_id);
 create index if not exists subscriptions_owner on public.subscriptions(user_id);
+
+-- Apply before deploying the Premium session API. Service-role access only.
+create table if not exists public.premium_sessions (
+ user_id uuid primary key references public.profiles(id) on delete cascade,
+ instance_id uuid not null,
+ connected_at timestamptz not null default now()
+);
+alter table public.premium_sessions enable row level security;
+revoke all on public.premium_sessions from public, anon, authenticated;
+grant all on public.premium_sessions to service_role;
+
+create table if not exists public.premium_grants (
+ user_id uuid primary key references public.profiles(id) on delete cascade,
+ reason text not null,
+ expires_at timestamptz,
+ created_at timestamptz not null default now()
+);
+alter table public.premium_grants enable row level security;
+revoke all on public.premium_grants from public, anon, authenticated;
+grant all on public.premium_grants to service_role;
+
+create or replace function public.connect_premium_session(p_user uuid, p_instance uuid)
+returns void language plpgsql security invoker set search_path='' as $$
+begin
+ perform 1 from public.profiles where id=p_user for update;
+ if not found then raise exception 'Account not found'; end if;
+ if exists(select 1 from public.premium_sessions where user_id=p_user and instance_id<>p_instance) then
+  -- A replaced client must not finish an in-flight Premium generation.
+  update public.profiles set generation_token=null,generation_expires_at=null where id=p_user;
+ end if;
+ insert into public.premium_sessions(user_id,instance_id) values(p_user,p_instance)
+ on conflict(user_id) do update set instance_id=excluded.instance_id,connected_at=now();
+end; $$;
+revoke all on function public.connect_premium_session(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.connect_premium_session(uuid,uuid) to service_role;
+
+create or replace function public.preserve_premium_grant()
+returns trigger language plpgsql security invoker set search_path='' as $$
+declare grant_expiry timestamptz;
+begin
+ select coalesce(expires_at,'9999-12-31T00:00:00Z'::timestamptz) into grant_expiry
+ from public.premium_grants where user_id=new.id and (expires_at is null or expires_at>now());
+ if found then
+  new.premium_status:=true; new.premium_expires_at:=grant_expiry; new.premium_plan:='reviewer';
+ end if;
+ return new;
+end; $$;
+revoke all on function public.preserve_premium_grant() from public,anon,authenticated;
+drop trigger if exists preserve_premium_grant on public.profiles;
+create trigger preserve_premium_grant before update on public.profiles
+for each row execute function public.preserve_premium_grant();
+
+-- Compact per-chat memory. Guest summaries stay on-device, never in this table.
+alter table public.roast_sessions add column memory_revision integer not null default 0;
+create index messages_conversation_recent on public.messages(user_id,session_id,persona,created_at desc,id desc);
+create table public.conversation_memories (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  session_id uuid not null references public.roast_sessions(id) on delete cascade,
+  persona text not null references public.personas(slug),
+  notes text not null check (char_length(notes) <= 1200),
+  source_id uuid not null references public.messages(id) on delete cascade,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, session_id, persona)
+);
+create index conversation_memories_session on public.conversation_memories(session_id);
+create index conversation_memories_source on public.conversation_memories(source_id);
+alter table public.conversation_memories enable row level security;
+revoke all on public.conversation_memories from public, anon, authenticated;
+grant all on public.conversation_memories to service_role;
+
+-- A revision invalidates local guest notes too, even when an older message is deleted.
+create function public.invalidate_conversation_memory() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
+  -- Parent deletion already cascades summaries. Auth's restricted cleanup role
+  -- cannot update public tables; skip this work during FK-triggered cascades.
+  if current_user = 'supabase_auth_admin' or pg_trigger_depth() > 1 then return old; end if;
+  update public.roast_sessions set memory_revision = memory_revision + 1
+    where id = old.session_id and user_id = old.user_id;
+  delete from public.conversation_memories where session_id = old.session_id and user_id = old.user_id;
+  return old;
+end;
+$$;
+revoke all on function public.invalidate_conversation_memory() from public, anon, authenticated;
+grant execute on function public.invalidate_conversation_memory() to service_role;
+create trigger messages_invalidate_memory after delete on public.messages
+  for each row execute function public.invalidate_conversation_memory();
+
+create function public.clear_conversation_memory(p_user uuid, p_session uuid) returns void
+language plpgsql security invoker set search_path = '' as $$
+begin
+  update public.roast_sessions set memory_revision = memory_revision + 1
+    where id = p_session and user_id = p_user;
+  delete from public.conversation_memories where user_id = p_user and session_id = p_session;
+end;
+$$;
+revoke all on function public.clear_conversation_memory(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.clear_conversation_memory(uuid, uuid) to service_role;
+
+-- Preserve the existing credit/idempotency transaction; commit notes atomically with it.
+create function public.finish_generation_with_memory(
+  p_user uuid, p_token uuid, p_request uuid, p_session uuid, p_persona text,
+  p_type text, p_level text, p_chaos integer, p_prompt text, p_content text,
+  p_image text, p_notes text, p_revision integer, p_persist boolean
+) returns uuid language plpgsql security invoker set search_path = '' as $$
+declare m uuid; revision integer;
+begin
+  m := public.finish_generation(p_user,p_token,p_request,p_session,p_persona,p_type,p_level,p_chaos,p_prompt,p_content,p_image);
+  select memory_revision into revision from public.roast_sessions
+    where id = p_session and user_id = p_user for update;
+  -- Only the trusted backend can call this RPC. p_persist comes from auth.getUser,
+  -- never from the request body or editable user metadata.
+  if revision = p_revision and p_notes is not null and p_persist then
+    if length(p_notes) = 0 then
+      delete from public.conversation_memories where user_id = p_user and session_id = p_session and persona = p_persona;
+    else
+      insert into public.conversation_memories(user_id,session_id,persona,notes,source_id)
+        values(p_user,p_session,p_persona,p_notes,m)
+      on conflict(user_id,session_id,persona) do update
+        set notes = excluded.notes, source_id = excluded.source_id, updated_at = now();
+    end if;
+  end if;
+  return m;
+end;
+$$;
+revoke all on function public.finish_generation_with_memory(uuid,uuid,uuid,uuid,text,text,text,integer,text,text,text,text,integer,boolean) from public, anon, authenticated;
+grant execute on function public.finish_generation_with_memory(uuid,uuid,uuid,uuid,text,text,text,integer,text,text,text,text,integer,boolean) to service_role;
+
+-- Starting a fresh chat changes only that persona's active conversation.
+-- Shared legacy session IDs must not clear other personas' notes or revisions.
+create or replace function public.clear_persona_conversation(
+  p_user uuid, p_session uuid, p_persona text
+) returns void language sql security invoker set search_path = '' as $$
+  delete from public.conversation_memories
+    where user_id = p_user and session_id = p_session and persona = p_persona;
+$$;
+revoke all on function public.clear_persona_conversation(uuid,uuid,text) from public,anon,authenticated;
+grant execute on function public.clear_persona_conversation(uuid,uuid,text) to service_role;
+
+
+-- Direct Google Play Billing
+create table if not exists public.google_play_purchases (
+ token_hash text primary key check (token_hash ~ '^[0-9a-f]{64}$'),
+ user_id uuid not null references public.profiles(id) on delete cascade,
+ purchase_token text not null,
+ product_id text not null, base_plan_id text not null,
+ plan text not null check (plan in ('weekly','monthly')),
+ active boolean not null, expires_at timestamptz not null,
+ state text not null, checked_at timestamptz not null
+);
+create index if not exists google_play_purchase_owner on public.google_play_purchases(user_id,expires_at);
+alter table public.google_play_purchases enable row level security;
+revoke all on public.google_play_purchases from public,anon,authenticated;
+grant all on public.google_play_purchases to service_role;
+create or replace function public.apply_google_play_subscription(p_user uuid,p_hash text,p_token text,p_product text,p_base text,p_plan text,p_active boolean,p_expiry timestamptz,p_state text,p_checked timestamptz)
+returns void language plpgsql security invoker set search_path='' as $$
+declare owner_id uuid; previous timestamptz; best record;
+begin
+ perform 1 from public.profiles where id=p_user for update;
+ if not found then raise exception 'Account not found'; end if;
+ insert into public.google_play_purchases(token_hash,user_id,purchase_token,product_id,base_plan_id,plan,active,expires_at,state,checked_at)
+ values(p_hash,p_user,p_token,p_product,p_base,p_plan,p_active,p_expiry,p_state,p_checked) on conflict(token_hash) do nothing;
+ select user_id,checked_at into owner_id,previous from public.google_play_purchases where token_hash=p_hash for update;
+ if owner_id is distinct from p_user then raise exception 'Purchase already belongs to another account'; end if;
+ if previous>p_checked then return; end if;
+ update public.google_play_purchases set product_id=p_product,base_plan_id=p_base,plan=p_plan,active=p_active,expires_at=p_expiry,state=p_state,checked_at=p_checked where token_hash=p_hash;
+ insert into public.subscriptions(user_id,provider,provider_reference,plan_type,status,expires_at)
+ values(p_user,'google_play','google_play:'||p_hash,p_plan,case when p_active then 'active' else 'expired' end,p_expiry)
+ on conflict(provider_reference) do update set plan_type=excluded.plan_type,status=excluded.status,expires_at=excluded.expires_at;
+ select plan_type,expires_at into best from public.subscriptions where user_id=p_user and provider in ('google_play','dodo') and status='active' and expires_at>now() order by expires_at desc limit 1;
+ update public.profiles set premium_status=found,premium_plan=best.plan_type,premium_expires_at=best.expires_at,subscription_checked_at=greatest(subscription_checked_at,p_checked)
+ where id=p_user;
+end; $$;
+revoke all on function public.apply_google_play_subscription(uuid,text,text,text,text,text,boolean,timestamptz,text,timestamptz) from public,anon,authenticated;
+grant execute on function public.apply_google_play_subscription(uuid,text,text,text,text,text,boolean,timestamptz,text,timestamptz) to service_role;
+
+-- Shared web / Android entitlement, with private Dodo billing records.
+create table if not exists public.dodo_customers (
+ user_id uuid not null references public.profiles(id) on delete cascade,
+ environment text not null check(environment in ('live_mode','test_mode')),
+ customer_id text not null,
+ primary key(user_id,environment), unique(environment,customer_id)
+);
+create table if not exists public.dodo_subscriptions (
+ subscription_id text not null, environment text not null,
+ user_id uuid not null references public.profiles(id) on delete cascade,
+ customer_id text not null, product_id text not null,
+ plan text not null check(plan in ('weekly','monthly')),
+ active boolean not null, expires_at timestamptz not null,
+ period_start timestamptz not null, state text not null, checked_at timestamptz not null,
+ blocked_until timestamptz,
+ primary key(environment,subscription_id),
+ foreign key(environment,customer_id) references public.dodo_customers(environment,customer_id) on delete cascade
+);
+create index if not exists dodo_subscription_owner on public.dodo_subscriptions(user_id,environment,expires_at);
+create index if not exists dodo_subscription_customer on public.dodo_subscriptions(environment,customer_id);
+create index if not exists subscriptions_active_owner on public.subscriptions(user_id,expires_at) where status='active';
+create table if not exists public.dodo_events (
+ environment text not null, event_id text not null,
+ processed_at timestamptz not null default now(), primary key(environment,event_id)
+);
+alter table public.dodo_customers enable row level security;
+alter table public.dodo_subscriptions enable row level security;
+alter table public.dodo_events enable row level security;
+revoke all on public.dodo_customers,public.dodo_subscriptions,public.dodo_events from public,anon,authenticated;
+grant all on public.dodo_customers,public.dodo_subscriptions,public.dodo_events to service_role;
+
+create or replace function public.apply_dodo_subscription(p_user uuid,p_environment text,p_id text,p_customer text,p_product text,p_plan text,p_active boolean,p_expiry timestamptz,p_period_start timestamptz,p_state text,p_checked timestamptz,p_event text default null,p_blocked_until timestamptz default null)
+returns void language plpgsql security invoker set search_path='' as $$
+declare owner_id uuid; previous timestamptz; best record; blocked timestamptz; live boolean;
+begin
+ perform 1 from public.profiles where id=p_user for update;
+ if not found then raise exception 'Account not found'; end if;
+ if not exists(select 1 from public.dodo_customers where user_id=p_user and environment=p_environment and customer_id=p_customer) then
+  raise exception 'Customer belongs to a different account';
+ end if;
+ insert into public.dodo_subscriptions(subscription_id,environment,user_id,customer_id,product_id,plan,active,expires_at,period_start,state,checked_at,blocked_until)
+ values(p_id,p_environment,p_user,p_customer,p_product,p_plan,p_active,p_expiry,p_period_start,p_state,p_checked,p_blocked_until)
+ on conflict(environment,subscription_id) do nothing;
+ select user_id,checked_at,blocked_until into owner_id,previous,blocked from public.dodo_subscriptions where environment=p_environment and subscription_id=p_id for update;
+ if owner_id is distinct from p_user then raise exception 'Subscription belongs to a different account'; end if;
+ if previous>p_checked then return; end if;
+ blocked:=greatest(blocked,p_blocked_until);
+ live:=p_active and (blocked is null or p_period_start>=blocked);
+ update public.dodo_subscriptions set product_id=p_product,plan=p_plan,active=live,expires_at=p_expiry,period_start=p_period_start,state=p_state,checked_at=p_checked,blocked_until=blocked
+ where environment=p_environment and subscription_id=p_id;
+ insert into public.subscriptions(user_id,provider,provider_reference,plan_type,status,expires_at)
+ values(p_user,'dodo','dodo:'||p_environment||':'||p_id,p_plan,case when live then 'active' else 'expired' end,p_expiry)
+ on conflict(provider_reference) do update set plan_type=excluded.plan_type,status=excluded.status,expires_at=excluded.expires_at;
+ -- Any valid provider preserves Premium. The reviewer-grant trigger still applies.
+ select plan_type,expires_at into best from public.subscriptions where user_id=p_user and provider in ('dodo','google_play') and status='active' and expires_at>now() order by expires_at desc limit 1;
+ update public.profiles set premium_status=found,premium_plan=best.plan_type,premium_expires_at=best.expires_at,subscription_checked_at=greatest(subscription_checked_at,p_checked) where id=p_user;
+end; $$;
+revoke all on function public.apply_dodo_subscription(uuid,text,text,text,text,text,boolean,timestamptz,timestamptz,text,timestamptz,text,timestamptz) from public,anon,authenticated;
+grant execute on function public.apply_dodo_subscription(uuid,text,text,text,text,text,boolean,timestamptz,timestamptz,text,timestamptz,text,timestamptz) to service_role;

@@ -13,15 +13,15 @@ Open http://localhost:3000. With no Supabase configuration, development automati
 
 ## Enable the live backend
 
-1. Copy `.env.example` to `.env.local` and set the Supabase URL, public anon/publishable key, service-role key, Groq key, Google key, and app URL. Set `DEMO_MODE=false`.
+1. Copy `.env.example` to `.env.local` and set the Supabase URL, public anon/publishable key, service-role key, OpenRouter key, Google key, and app URL. Set `DEMO_MODE=false`.
 2. Create a Supabase project and run `supabase/schema.sql` in its SQL editor **once on a new project**. Alternatively apply the supplied initial migration with the Supabase CLI. Do not run both copies. Existing projects require review before applying this schema.
 3. Enable anonymous sign-ins, Google OAuth, and manual identity linking in Supabase Auth. Set the Google OAuth client configuration and the Supabase callback in Google Cloud. Enable email authentication and configure production SMTP.
 4. In Supabase Auth URL configuration, set Site URL to your app origin and add `http://localhost:3000/auth/callback` plus your deployment's `/auth/callback` to allowed redirects.
-5. Restart Next.js after changing environment variables. A guest account now lives in Supabase, receives 5 credits from a database trigger, and keeps the same ID when linked to a **new** Google/email identity.
+5. Restart Next.js after changing environment variables. A guest account now lives in Supabase, receives 3 credits from a database trigger, and keeps the same ID when linked to a **new** Google/email identity.
 
 An identity that already belongs to another account cannot be silently merged. The app displays the auth provider's error and preserves the guest identity. A verified operator-assisted account merge is a separate workflow.
 
-OpenAI's Chat Completions endpoint handles text and safety classification using `gpt-6-luna` with low reasoning; Gemini's `generateContent` endpoint handles inline image input. Set the server-only `OPENAI_API_KEY`; models are configurable via `OPENAI_MODEL` and `GOOGLE_MODEL`. Luna with low reasoning does not accept temperature, so chaos is controlled by the existing persona instructions. Images are restricted to JPG, PNG, or WebP, validated by content signature, and limited to 5 MB. Successful live photo roasts are stored in a private Supabase bucket and exposed through short-lived signed URLs.
+OpenRouter's Chat Completions endpoint handles text generation and output safety classification using `deepseek/deepseek-v4-flash-0731`. Set the server-only `OPENROUTER_API_KEY` and optional `OPENROUTER_MODEL` (defaults to that pinned checkpoint). Normal chat, text and battle replies use one request returning the roast, memory notes and an allowed decision together, with reasoning set to `none`. There is no separate final safety call. Image-description checks also use `none`. Reasoning is excluded from returned content. OpenRouter routes only to providers that support the requested parameters. There is no OpenAI/Luna fallback. Gemini's `generateContent` endpoint handles inline image input via `GEMINI_API_KEY` (or legacy `GOOGLE_API_KEY`) and `GOOGLE_MODEL`. Chaos remains controlled by the existing persona instructions. Images are restricted to JPG, PNG, or WebP, validated by content signature, and limited to 5 MB. Successful live photo roasts are stored in a private Supabase bucket and exposed through short-lived signed URLs.
 
 ## What works now
 
@@ -43,13 +43,13 @@ Live moderation checks input and output, supplemented by deterministic blocking 
 
 ## Billing and rewarded ads
 
-Android now integrates Google Play subscriptions through RevenueCat and rewarded ads through AdMob, including server verification. These require your provider configuration; see `ANDROID.md`. The web checkout and ad endpoints remain unavailable until a web provider is connected. Client-reported completion never grants entitlements or credits. Planned prices are $4.99/week and $15.99/month; a configured Android paywall reads actual localized store prices.
+Android integrates Google Play Billing directly, with RSA receipt signatures and Google Play Developer API verification on Vercel. Google service credentials are required before checkout is enabled. Rewarded ads use the AdMob completion callback. These require your provider configuration; see `ANDROID.md`. Web checkout uses Dodo when configured; the web does not offer rewarded ads. Premium requires verified purchase status; rewarded credits follow the configured SDK completion flow. Planned prices are $4.99/week and $15.99/month; a configured Android paywall reads actual localized store prices.
 
 `src/lib/server/monetization.ts` defines the provider boundaries. Before enabling:
 
 - Connect a web checkout provider, or Google Play Billing through an Android wrapper; verify receipts on the server.
 - Process signed provider callbacks with a unique event/receipt ID. Apply subscription status only from a verified server event and reconcile expiry/cancellation/refunds.
-- Connect a rewarded-ad SDK with server-side verification, bind its signed callback to the authenticated user and one-time reward intent, and grant +5 credits in an atomic database transaction with a unique provider event ID.
+- Connect a rewarded-ad SDK with server-side verification, bind its signed callback to the authenticated user and one-time reward intent, and grant +3 credits in an atomic database transaction with a unique provider event ID.
 - Add provider-specific secret variables server-side. Never expose receipts or service-role keys through `NEXT_PUBLIC_*` variables.
 
 Notification and audio toggles are visibly disabled until those features are connected. Dark theme is intentionally always on. Language is English. Priority processing is presented as available only when supported by the eventual backend/provider.
@@ -71,7 +71,7 @@ The database test runs the actual schema and PL/pgSQL functions in PGlite with s
 
 Import this repository into Vercel as a Next.js project and set the environment variables in that project's settings. Use `npm run build`; Next.js handles routing and server functions. Configure the Supabase redirects for the production domain. Do not set `DEMO_MODE=true` on the public production service. Requests are limited by server request-body size; the client should use photos under 3 MB on hosts with a 4.5 MB body limit, or adopt signed direct uploads before supporting the full 5 MB upload limit there.
 
-The app also has a real Capacitor Android project with bundled UI, native sharing, encrypted sessions, PKCE deep links, RevenueCat Play Billing integration, AdMob server verification, and APK/AAB build scripts. See `ANDROID.md` for build commands, Android Studio's correct project folder, configuration, verification, and release signing. Store/AI/auth account configuration is still required before public distribution.
+The app also has a real Capacitor Android project with bundled UI, native sharing, encrypted sessions, PKCE deep links, direct Google Play Billing integration, AdMob server verification, and APK/AAB build scripts. See `ANDROID.md` for build commands, Android Studio's correct project folder, configuration, verification, and release signing. Store/AI/auth account configuration is still required before public distribution.
 
 Before public launch, finalize the operator identity/support address, age eligibility, data retention, legal text, production CAPTCHA for anonymous auth, moderation operations, store metadata, and billing policies. `/privacy` and `/terms` explicitly identify their unfinished operator details; they are not a legal-compliance certification.
 
@@ -87,3 +87,7 @@ tests/                    Postgres/security checks and browser workflows
 public/personas.webp      Optimized generated persona atlas
 design/                   Artwork source and generation prompt
 ```
+
+## Web billing and shared Premium
+
+Web upgrades use Dodo Payments; rewarded ads are Android-only. Web checkout remains disabled until Dodo keys, a webhook signing key and recurring product IDs are set. See [Dodo setup](design/dodo-setup.md). Google Play and Dodo entitlements are combined in Supabase under the same signed-in user, preserving access from either valid subscription and existing reviewer grants. Only one Premium session is active at a time. Android includes no web checkout.

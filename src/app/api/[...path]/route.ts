@@ -2,12 +2,27 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { randomUUID } from "crypto";
 import { backend, getState, ensure, ApiError } from "@/lib/server/backend";
-import { generate, demoRoast, SafetyError, TextProviderError } from "@/lib/server/providers";
+import { InputBudgetError } from "@/lib/server/token-budget";
+import { loadConversationMemory } from "@/lib/server/memory-store";
+import {
+  generate,
+  demoRoast,
+  SafetyError,
+  TextProviderError,
+} from "@/lib/server/providers";
 import { generationSchema, imageType, reportReasons } from "@/lib/validation";
 import { levelFromChaos, type Roast } from "@/lib/personas";
 import { replyLanguages } from "@/lib/languages";
-import { isAllowedOrigin, corsHeaders } from "@/lib/api-origin";
-import { syncRevenueCat } from "@/lib/server/android-monetization";
+import { isAllowedOrigin, corsHeaders, isNativeOrigin } from "@/lib/api-origin";
+import { syncGooglePlay } from "@/lib/server/android-monetization";
+import {
+  playConfigured,
+  playCatalog,
+  playAccountId,
+  PlayBillingError,
+} from "@/lib/server/google-play";
+import { webBillingStatus, webCheckout, restoreDodo, webPortal } from "@/lib/server/web-billing";
+import { WebBillingError, webPlanSchema } from "@/lib/server/dodo";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 90;
@@ -23,14 +38,42 @@ async function handle(
       if (Number(request.headers.get("content-length") || 0) > 7600000)
         throw new ApiError("Request is too large.", 413);
     }
+    if (path.startsWith("rewards/") && path !== "rewards/daily" && !isNativeOrigin(request))
+      throw new ApiError("Rewarded ads are available only in the Android app. Upgrade to Premium or wait for the daily reset.", 403);
+    if (path.startsWith("billing/web/") && isNativeOrigin(request))
+      throw new ApiError("Use Google Play billing in the Android app.", 403);
     const b = await backend(request);
+    if (path.startsWith("billing/web/")) {
+      if (b.demo) throw new ApiError("Web subscriptions are not configured yet.", 503);
+      if (request.method === "GET" && path === "billing/web/status")
+        return NextResponse.json(await webBillingStatus());
+      if (b.user.is_anonymous) throw new ApiError("Sign in to an account before purchasing Premium.", 401);
+      if (request.method !== "POST") throw new ApiError("Not found", 404);
+      const raw = await request.text();
+      if (raw.length > 2048) throw new ApiError("Request is too large.", 413);
+      const body = JSON.parse(raw || "{}");
+      if (path === "billing/web/checkout") {
+        if ((await getState(b)).premium) throw new ApiError("You already have Premium on this account.", 409);
+        return NextResponse.json(await webCheckout(b.db, b.user, webPlanSchema.parse(body.plan)));
+      }
+      if (path === "billing/web/manage") return NextResponse.json(await webPortal(b.db, b.id));
+      if (path === "billing/web/restore") {
+        await restoreDodo(b.db, b.id, z.string().min(3).max(200).optional().parse(body.subscriptionId));
+        return NextResponse.json({ state: await getState(b) });
+      }
+      throw new ApiError("Not found", 404);
+    }
     if (request.method === "GET" && path === "billing/status") {
-      if (b.demo || !process.env.REVENUECAT_SECRET_KEY)
+      if (!b.demo && b.user.is_anonymous)
         throw new ApiError(
-          "Subscriptions are not configured yet. No payment was taken.",
-          503,
+          "Sign in to an account before purchasing Premium.",
+          401,
         );
-      return NextResponse.json({ configured: true });
+      return NextResponse.json({
+        configured: !b.demo && playConfigured(),
+        products: playCatalog(),
+        accountId: playAccountId(b.id),
+      });
     }
     if (request.method === "GET" && path === "rewards/status") {
       if (b.demo)
@@ -51,6 +94,8 @@ async function handle(
         verified: row.data?.verification_status === "verified",
       });
     }
+    if (request.method === "GET" && path === "premium/status")
+      return NextResponse.json({ connected: true });
     if (request.method === "GET" && path === "state")
       return NextResponse.json(await getState(b), {
         headers: { "Cache-Control": "no-store" },
@@ -59,10 +104,48 @@ async function handle(
     const raw = await request.text();
     if (raw.length > 7600000) throw new ApiError("Request is too large.", 413);
     const body = JSON.parse(raw || "{}");
+    if (path === "premium/connect") {
+      if (!b.demo && !b.user.is_anonymous) {
+        const instance = z
+          .string()
+          .uuid()
+          .parse(request.headers.get("x-roast-instance"));
+        ensure(
+          await b.db.rpc("connect_premium_session", {
+            p_user: b.id,
+            p_instance: instance,
+          }),
+        );
+      }
+      return NextResponse.json({ connected: true });
+    }
+    if (path === "memory/clear") {
+      const sessionId = z.string().uuid().parse(body.sessionId);
+      const persona = generationSchema.shape.persona.parse(body.persona);
+      if (!b.demo)
+        ensure(
+          await b.db.rpc("clear_persona_conversation", {
+            p_user: b.id,
+            p_session: sessionId,
+            p_persona: persona,
+          }),
+        );
+      return NextResponse.json({ cleared: true });
+    }
     if (path === "billing/sync") {
       if (b.demo)
         throw new ApiError("Subscriptions are not configured yet.", 503);
-      await syncRevenueCat(b.db, b.id);
+      if (b.user.is_anonymous)
+        throw new ApiError(
+          "Sign in before restoring or purchasing Premium.",
+          401,
+        );
+      if (!playConfigured())
+        throw new ApiError(
+          "Google Play verification is not configured yet. No payment has been taken.",
+          503,
+        );
+      await syncGooglePlay(b.db, b.id, body.purchases || []);
       return NextResponse.json({ state: await getState(b) });
     }
     if (path === "rewards/intent") {
@@ -70,10 +153,17 @@ async function handle(
         throw new ApiError("Rewarded ads are not configured yet.", 503);
       const state = await getState(b);
       if (state.premium) throw new ApiError("Premium members don’t need ads.");
+      if (state.credits > 0)
+        throw new ApiError("Use your remaining credits before watching an ad.");
+      if (body.verification !== "ssv")
+        throw new ApiError("Update the app to watch rewarded ads.", 426);
       const intent = ensure(
         await b.db.rpc("create_ad_intent", { p_user: b.id }),
       );
-      return NextResponse.json({ intentId: intent.data });
+      return NextResponse.json({ intentId: intent.data, verification: "ssv" });
+    }
+    if (path === "rewards/claim") {
+      throw new ApiError("Credits are applied after AdMob verification. Refresh your balance.", 410);
     }
     if (path === "roast") {
       const input = generationSchema.parse(body);
@@ -154,6 +244,14 @@ async function handle(
       let committed = false;
       try {
         let context: { prompt: string; content: string }[] = [];
+        const memory = await loadConversationMemory(
+          b.db,
+          b.id,
+          !b.user.is_anonymous,
+          input.sessionId,
+          input.persona,
+          input.memory,
+        );
         if (input.sessionId) {
           const recent = ensure(
             await b.db
@@ -161,12 +259,14 @@ async function handle(
               .select("prompt,content")
               .eq("user_id", b.id)
               .eq("session_id", input.sessionId)
+              .eq("persona", input.persona)
               .order("created_at", { ascending: false })
+              .order("id", { ascending: false })
               .limit(6),
           );
           context = (recent.data || []).reverse();
         }
-        const content = await generate(input, context);
+        const { content, notes } = await generate(input, context, memory.notes);
         if (input.type === "image") {
           const image = imageType(input.image!);
           path = `${b.id}/${randomUUID()}.${image.mime.split("/")[1]}`;
@@ -186,7 +286,7 @@ async function handle(
           );
         }
         const done = ensure(
-          await b.db.rpc("finish_generation", {
+          await b.db.rpc("finish_generation_with_memory", {
             p_user: b.id,
             p_token: token,
             p_request: input.requestId,
@@ -198,6 +298,9 @@ async function handle(
             p_prompt: input.prompt,
             p_content: content,
             p_image: path,
+            p_notes: input.sessionId ? notes : null,
+            p_revision: memory.revision,
+            p_persist: !b.user.is_anonymous,
           }),
         );
         committed = true;
@@ -205,6 +308,15 @@ async function handle(
         return NextResponse.json({
           roast: state.history.find((r) => r.id === done.data),
           state,
+          ...(input.sessionId && b.user.is_anonymous
+            ? {
+                memory: {
+                  notes,
+                  sourceId: done.data,
+                  revision: memory.revision,
+                },
+              }
+            : {}),
         });
       } finally {
         if (!committed) {
@@ -354,7 +466,9 @@ async function handle(
           await b.db
             .from("user_settings")
             .update({ preferences })
-            .eq("user_id", b.id),
+            .eq("user_id", b.id)
+            .select("user_id")
+            .single(),
         );
     } else if (path === "account/delete") {
       if (body.confirmation !== "DELETE")
@@ -385,6 +499,13 @@ async function handle(
     } else throw new ApiError("Not found", 404);
     return NextResponse.json({ state: await getState(b) });
   } catch (error) {
+    if (error instanceof PlayBillingError)
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status },
+      );
+    if (error instanceof InputBudgetError)
+      return NextResponse.json({ error: error.message }, { status: 400 });
     if (error instanceof TextProviderError)
       return NextResponse.json({ error: error.message }, { status: 503 });
     if (error instanceof SafetyError)
@@ -399,7 +520,7 @@ async function handle(
       );
     if (error instanceof SyntaxError)
       return NextResponse.json({ error: "Invalid request." }, { status: 400 });
-    const known = error instanceof ApiError;
+    const known = error instanceof ApiError || error instanceof WebBillingError;
     if (!known)
       console.error(
         "Roast API:",

@@ -126,6 +126,8 @@ export type Roast = {
   session_id?: string;
 };
 export type AppState = {
+  accountId?: string;
+  premiumProviders?: string[];
   credits: number;
   premium: boolean;
   email: string | null;

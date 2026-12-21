@@ -1,6 +1,6 @@
 {
   "name": "roast-me-ai",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "overrides": {
@@ -21,8 +21,8 @@
     "native:preview": "vite preview --config vite.config.ts",
     "android:sync": "npm run native:build && cap sync android",
     "android:open": "cap open android",
-    "android:debug": "npm run android:sync && powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 -Variant Debug",
-    "android:bundle": "npm run android:sync && powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 -Variant Bundle"
+    "android:debug": "npm run native:build -- --mode debug && cap sync android && powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 -Variant Debug",
+    "android:bundle": "npm run native:build -- --mode release && cap sync android && powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 -Variant Bundle"
   },
   "dependencies": {
     "@capacitor-community/admob": "8.2.1",
@@ -41,17 +41,18 @@
     "@capacitor/splash-screen": "8.0.2",
     "@capacitor/status-bar": "8.0.4",
     "@radix-ui/react-slot": "1.5.0",
-    "@revenuecat/purchases-capacitor": "13.7.6",
     "@supabase/supabase-js": "2.118.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "dodopayments": "2.61.1",
     "framer-motion": "14.6.0",
+    "gpt-tokenizer": "4.1.0",
     "html-to-image": "1.11.13",
     "lucide-react": "1.61.0",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router-dom": "7.18.4",
+    "react-router-dom": "7.18.8",
     "tailwind-merge": "3.7.0",
     "zod": "4.6.7"
   },

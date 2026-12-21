@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import {
   useEffect,
   useLayoutEffect,
@@ -60,9 +60,13 @@ import {
 } from "lucide-react";
 import { useApp, ClientError } from "./app-provider";
 import { Portrait } from "./art";
+import { chatAccount, restoreChat, rememberChat, freshPersonaChat, sameConversation } from "@/lib/chat-selection";
+import { countInterstitialReply, showInterstitialAtBreak } from "@/lib/native/interstitial";
+import { Battle } from "./battle";
 import { Controls } from "./controls";
 import { Button } from "./ui/button";
 import { personas, findPersona, type Roast } from "@/lib/personas";
+import { webPrices, webBillingAction } from "@/lib/web-billing-client";
 import { reportReasons } from "@/lib/validation";
 import { replyLanguages, languageLabels } from "@/lib/languages";
 import { playSound, unlockAudio } from "@/lib/feedback";
@@ -141,10 +145,12 @@ function Modal({
   title,
   children,
   onClose,
+  dismissible = true,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  dismissible?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -156,9 +162,9 @@ function Modal({
     <dialog
       ref={ref}
       className="modal"
-      onCancel={onClose}
+      onCancel={(event) => { event.preventDefault(); if (dismissible) onClose(); }}
       onClick={(e) => {
-        if (e.target === ref.current) onClose();
+        if (dismissible && e.target === ref.current) onClose();
       }}
     >
       <div className="modal-head">
@@ -166,6 +172,7 @@ function Modal({
         <button
           className="icon-button"
           aria-label="Close dialog"
+          disabled={!dismissible}
           onClick={onClose}
         >
           <X size={20} />
@@ -178,6 +185,13 @@ function Modal({
 export function OutOfCredits({ close }: { close: () => void }) {
   const { api, toast, state } = useApp();
   const { busy, run } = useAction();
+  const [showPremium, setShowPremium] = useState(false);
+
+  if (showPremium) return (
+    <Modal title="Premium" onClose={close}>
+      <Premium inModal />
+    </Modal>
+  );
 
   return (
     <Modal title="Your credits" onClose={close}>
@@ -189,19 +203,18 @@ export function OutOfCredits({ close }: { close: () => void }) {
           <div>
             <small>YOUR BALANCE</small>
             <strong>
-              {state.premium ? "Unlimited" : `${state.credits} credits`}
+              {state.premium ? "Unlimited" : `${state.credits} ${state.credits === 1 ? "credit" : "credits"}`}
             </strong>
           </div>
         </div>
         <h3>Keep the roasts coming.</h3>
         <p>
-          Get more credits with a rewarded ad, or go Premium for unlimited
-          roasts.
+          {state.premium ? "Your plan includes unlimited roasts and ad-free battles." : isNative() && state.credits === 0 ? "Watch an ad for 5 more credits or go Premium." : "A chat or battle round costs 1 credit. A photo costs 2."}
         </p>
         <div className="credit-modal-actions">
-          <Link
-            href="/premium"
-            onClick={close}
+          {state.premium ? <Link href="/subscription" onClick={close} className="credit-modal-option"><Crown size={20}/>Manage Premium<ChevronRight size={17}/></Link> : <button
+            type="button"
+            onClick={() => setShowPremium(true)}
             className="credit-modal-option premium-option"
           >
             <span className="credit-option-icon">
@@ -212,15 +225,15 @@ export function OutOfCredits({ close }: { close: () => void }) {
               <small>Unlimited roasts · no ads</small>
             </span>
             <ChevronRight size={17} />
-          </Link>
-          <button
+          </button>}
+          {isNative() && !state.premium && state.credits === 0 && <button
             type="button"
             className="credit-modal-option"
             disabled={busy}
             onClick={() =>
               void run(async () => {
                 await api("rewards/ad", {});
-                toast("5 credits added after ad verification.");
+                toast("5 credits added.");
                 close();
               })
             }
@@ -233,17 +246,17 @@ export function OutOfCredits({ close }: { close: () => void }) {
               )}
             </span>
             <span>
-              <b>{busy ? "Checking your reward…" : "Watch an ad"}</b>
-              <small>Earn 5 credits when verified</small>
+              <b>{busy ? "Finding an ad…" : "Watch an ad"}</b>
+              <small>Earn 5 credits after watching</small>
             </span>
             <ChevronRight size={17} />
-          </button>
+          </button>}
         </div>
         <div className="credit-modal-reset">
           <Info size={15} />
           <span>
-            Free credits reset to 5 at 00:00 UTC every day. Unused credits do
-            not carry over.
+            {state.premium ? "Fair use limits apply." : "Free credits reset to 5 at 00:00 UTC daily. Unused credits expire."}
+            {isNative() && !state.premium && state.credits > 0 && " At zero credits, watch an ad to earn 5 more."}
           </span>
         </div>
         <button type="button" className="credit-modal-later" onClick={close}>
@@ -329,11 +342,11 @@ export function SavedPage() {
         icon={<Heart size={26} fill="#f43f5e" color="#f43f5e" />}
       />
 
-      <div className="saved-page-controls">
+      {saved.length > 0 && <div className="saved-page-controls">
         <div className="saved-search-wrap">
           <input
             type="search"
-            placeholder="Search saved burns…"
+            aria-label="Search saved roasts" placeholder="Search saved roasts…"
             className="saved-page-search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -368,7 +381,7 @@ export function SavedPage() {
             })}
           </div>
         )}
-      </div>
+      </div>}
 
       {saved.length === 0 ? (
         <div className="empty-state saved-empty-state">
@@ -377,9 +390,7 @@ export function SavedPage() {
           </div>
           <h2>Your trophy case is empty</h2>
           <p>
-            When a roast hits a little too close to home, tap the heart (❤️)
-            under any message to preserve it here for your emotional
-            development.
+            Tap the heart under a reply to save it here.
           </p>
           <Link href="/" className="btn btn-primary">
             <Flame size={18} />
@@ -470,25 +481,52 @@ export function SavedPage() {
 export const SavedRepliesModal = SavedPage;
 
 function InstaChatScreen({
-  initialPersonaId = "savage",
+  initialPersonaId,
 }: {
   initialPersonaId?: string;
 }) {
   const { state, api, level, chaos, toast, ready } = useApp();
-  const [selected, setSelected] = useState(initialPersonaId);
+  const router = useRouter(), pathname = usePathname();
+  const stores = () => {
+    try { return [localStorage, sessionStorage] as const; } catch { return []; }
+  };
+  const [chat, setChat] = useState(() => restoreChat(state, initialPersonaId, ...stores()));
+  const { persona: selected, sessionId } = chat;
+  const setSelected = (id: string) => {
+    const next = restoreChat(state, id, ...stores());
+    rememberChat(stores()[0], next);
+    setChat(next);
+    if (pathname !== `/chat/${id}`) router.replace(`/chat/${id}`);
+  };
+  const setSessionId = (id: string) => setChat(prev => ({ ...prev, sessionId: id }));
+  const scope = `${chatAccount(state)}:${initialPersonaId || ""}`;
+  const scopeRef = useRef(scope);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
+  const [premiumOpen, setPremiumOpen] = useState(false);
+  const { busy: adBusy, run: runAd } = useAction();
+  const [pendingMessage, setPendingMessage] = useState<{ text: string; image: boolean } | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [controlOpen, setControlOpen] = useState(false);
   const [attachedImage, setAttachedImage] = useState("");
   const [attachedFileName, setAttachedFileName] = useState("");
-  const [sessionId, setSessionId] = useState("");
   const [newChatConfirmOpen, setNewChatConfirmOpen] = useState(false);
+  const [resettingChat, setResettingChat] = useState(false);
+  const resettingRef = useRef(false);
+  const activeChatRef = useRef(chat);
+  activeChatRef.current = chat;
+  const activeAccountRef = useRef(chatAccount(state));
+  activeAccountRef.current = chatAccount(state);
+  const mountedChatRef = useRef(true);
+  useEffect(() => {
+    mountedChatRef.current = true;
+    return () => { mountedChatRef.current = false; };
+  }, []);
   const [likedMap, setLikedMap] = useState<Record<string, boolean>>({});
   const endRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const initialScrollDoneRef = useRef(false);
+  const initialScrollDoneRef = useRef("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -498,26 +536,12 @@ function InstaChatScreen({
   const p = findPersona(selected);
   const savedCount = state.history.filter((r) => r.saved).length;
 
-  useEffect(() => {
-    if (initialPersonaId && initialPersonaId !== selected) {
-      setSelected(initialPersonaId);
-    }
-  }, [initialPersonaId]);
-
-  useEffect(() => {
-    if (!ready) return;
-    const latestSession = state.history.find(
-      (r) =>
-        r.persona === selected &&
-        (r.type === "chat" || r.type === "image" || !r.type) &&
-        r.session_id,
-    )?.session_id;
-    let stored: string | null = null;
-    try {
-      stored = sessionStorage.getItem(`roast-session:${selected}`);
-    } catch {}
-    setSessionId(stored || latestSession || crypto.randomUUID());
-  }, [ready, selected]);
+  useLayoutEffect(() => {
+    if (!ready || scopeRef.current === scope) return;
+    scopeRef.current = scope;
+    setChat(restoreChat(state, initialPersonaId, ...stores()));
+  }, [ready, scope]);
+  useEffect(() => { rememberChat(stores()[0], chat); }, [chat]);
 
   const activeSessionId =
     sessionId ||
@@ -542,39 +566,59 @@ function InstaChatScreen({
     const viewport = viewportRef.current;
     if (!viewport) return;
 
-    const firstLoadedView = !initialScrollDoneRef.current;
-    initialScrollDoneRef.current = true;
+    const view = `${chat.account}:${selected}:${sessionId}`;
+    const firstLoadedView = initialScrollDoneRef.current !== view;
+    initialScrollDoneRef.current = view;
+    if (firstLoadedView) {
+      viewport.scrollTo({ top: viewport.scrollHeight, behavior: "auto" });
+      return;
+    }
     const frame = window.requestAnimationFrame(() => {
       viewport.scrollTo({
         top: viewport.scrollHeight,
-        behavior: firstLoadedView ? "auto" : "smooth",
+        behavior: firstLoadedView || busy ? "auto" : "smooth",
       });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [
     ready,
     selected,
+    sessionId,
     messages.length,
     messages[messages.length - 1]?.id,
     busy,
   ]);
 
-  function startNewChat() {
-    setNewChatConfirmOpen(false);
-    const nextSession = crypto.randomUUID();
+  async function startNewChat() {
+    if (busy || resettingRef.current || !ready) return;
+    const target = { ...chat };
+    resettingRef.current = true;
+    setResettingChat(true);
     try {
-      sessionStorage.setItem(`roast-session:${selected}`, nextSession);
-    } catch {}
-    setSessionId(nextSession);
-    setBlocked(false);
-    setLikedMap({});
-    setPrompt("");
-    setAttachedImage("");
-    setAttachedFileName("");
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
+      const next = await freshPersonaChat(target, body => api("memory/clear", body));
+      const stillActive = mountedChatRef.current && activeAccountRef.current === target.account && sameConversation(activeChatRef.current, target);
+      // Other personas keep their session pointers; navigation during the request
+      // must not select or reset a different conversation.
+      rememberChat(stores()[0], next, stillActive);
+      if (!stillActive) return;
+      setChat(current => sameConversation(current, target) ? next : current);
+      setNewChatConfirmOpen(false);
+      setBlocked(false);
+      setLikedMap({});
+      setPrompt("");
+      setAttachedImage("");
+      setAttachedFileName("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      if (pathname?.startsWith("/chat/") && pathname !== `/chat/${target.persona}`)
+        router.replace(`/chat/${target.persona}`);
+      toast(`Started a fresh conversation with ${findPersona(target.persona).name}.`);
+      if (!state.demo && !state.premium) void showInterstitialAtBreak(target.account);
+    } catch (error) {
+      if (mountedChatRef.current) toast(error instanceof Error ? error.message : "Unable to reset the chat. Please retry.");
+    } finally {
+      resettingRef.current = false;
+      if (mountedChatRef.current) setResettingChat(false);
     }
-    toast(`Started a fresh conversation with ${p.name}.`);
   }
 
   async function handleImageAttach(file?: File) {
@@ -624,7 +668,7 @@ function InstaChatScreen({
   }
 
   async function submit(value = prompt) {
-    if (busy) return;
+    if (busy || resettingRef.current || !ready || !sessionId) return;
     const hasImg = Boolean(attachedImage);
     const cost = hasImg ? 2 : 1;
     if (!state.premium && state.credits < cost) {
@@ -641,6 +685,11 @@ function InstaChatScreen({
       return;
     }
     setBusy(true);
+    setPendingMessage({ text, image: hasImg });
+    setPrompt("");
+    setAttachedImage("");
+    setAttachedFileName("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
     setBlocked(false);
     const sid = sessionId || crypto.randomUUID();
     if (!sessionId) setSessionId(sid);
@@ -656,16 +705,13 @@ function InstaChatScreen({
         sessionId: sid,
         ...(hasImg ? { image: attachedImage } : {}),
       });
-      setPrompt("");
-      setAttachedImage("");
-      setAttachedFileName("");
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
-      }
-      if (!state.premium && state.credits - cost <= 0) {
-        openCredits();
-      }
+      if (!state.demo && !state.premium) countInterstitialReply(chatAccount(state));
     } catch (e) {
+      setPrompt((current) => current || (value === prompt ? value : ""));
+      if (hasImg) {
+        setAttachedImage(attachedImage);
+        setAttachedFileName(attachedFileName);
+      }
       if (e instanceof ClientError && e.outOfCredits) openCredits();
       else if (e instanceof ClientError && e.blocked) setBlocked(true);
       else
@@ -673,6 +719,7 @@ function InstaChatScreen({
           e instanceof Error ? e.message : "The roast could not be generated.",
         );
     } finally {
+      setPendingMessage(null);
       setBusy(false);
     }
   }
@@ -687,16 +734,15 @@ function InstaChatScreen({
       {/* Top Instagram DM Navigation Header */}
       <header className="insta-header">
         <div className="insta-header-left">
-          <div
+          <button
+            type="button"
             className="insta-story-ring"
             onClick={() => setDropdownOpen((v) => !v)}
-            role="button"
-            tabIndex={0}
-            aria-label="Toggle persona selection dropdown"
+            aria-expanded={dropdownOpen}
+            aria-label="Choose your roaster"
           >
             <Portrait id={p.id} className="insta-avatar" />
-            <span className="insta-active-dot" />
-          </div>
+          </button>
 
           <div className="insta-user-meta">
             <button
@@ -716,8 +762,7 @@ function InstaChatScreen({
               />
             </button>
             <span className="insta-online-status">
-              <span className="insta-pulse-dot" />
-              Active now · Direct Roast
+              Switch roaster
             </span>
           </div>
         </div>
@@ -763,7 +808,7 @@ function InstaChatScreen({
             type="button"
             className="insta-icon-btn"
             onClick={() => setNewChatConfirmOpen(true)}
-            disabled={busy}
+            disabled={busy || resettingChat}
             title="Start fresh conversation"
             aria-label="Start fresh chat"
           >
@@ -803,6 +848,7 @@ function InstaChatScreen({
                       type="button"
                       role="option"
                       aria-selected={isCur}
+                      disabled={resettingChat}
                       className={`persona-card insta-dropdown-item ${isCur ? "selected" : ""}`}
                       style={
                         { "--persona-color": item.color } as React.CSSProperties
@@ -846,8 +892,8 @@ function InstaChatScreen({
       <div ref={viewportRef} className="insta-chat-viewport">
         <DemoNotice />
 
-        {/* Empty State / Instagram DM Profile Card */}
-        {messages.length === 0 && (
+        {/* Empty chat */}
+        {messages.length === 0 && !busy && (
           <div className="insta-profile-intro">
             <div className="insta-intro-avatar-ring">
               <Portrait id={p.id} className="insta-intro-avatar" />
@@ -858,22 +904,10 @@ function InstaChatScreen({
                 <Sparkles size={16} />
               </span>
             </h2>
-            <div className="insta-intro-handle">
-              @{p.id}.roast · Official AI Personality
-            </div>
-            <p className="insta-intro-tagline">“{p.tagline}”</p>
-            <p className="insta-intro-bio">{p.description}</p>
-
-            <div className="insta-intro-badges">
-              {p.tags.map((t) => (
-                <span key={t} className="insta-intro-badge">
-                  {t}
-                </span>
-              ))}
-            </div>
+            <p className="insta-intro-tagline">{p.tagline}</p>
 
             <div className="insta-starter-section">
-              <span className="insta-starter-title">Break the ice:</span>
+              <p className="insta-starter-title">Pick a prompt to edit</p>
               <div className="insta-starter-chips">
                 {starters.map((txt) => (
                   <button
@@ -882,7 +916,7 @@ function InstaChatScreen({
                     className="insta-chip"
                     onClick={() => {
                       setPrompt(txt);
-                      void submit(txt);
+                      textareaRef.current?.focus();
                     }}
                   >
                     {txt}
@@ -961,6 +995,26 @@ function InstaChatScreen({
             );
           })}
 
+          {pendingMessage && (
+            <div className="insta-bubble-wrap user">
+              <div className="insta-user-bubble">
+                {pendingMessage.image && <div className="insta-user-photo-indicator"><ImagePlus size={13} /><span>Photo roast</span></div>}
+                {pendingMessage.text}
+              </div>
+            </div>
+          )}
+
+          {!state.premium && state.credits === 0 && !busy && (
+            <div className="chat-credit-offer">
+              <p>No credits left. Keep the roasts coming.</p>
+              <div className="chat-credit-offer-actions">
+                <button type="button" onClick={() => setPremiumOpen(true)}><b>Go Premium</b><small>Unlimited roasts</small></button>
+                {isNative() && <button type="button" disabled={adBusy} onClick={() => void runAd(async () => { await api("rewards/ad", {}); toast("5 credits added."); })}><b>{adBusy ? "Finding an ad…" : "Watch an ad"}</b><small>+5 credits</small></button>}
+              </div>
+              <small>Free credits reset at 00:00 UTC.</small>
+            </div>
+          )}
+
           {/* Typing Indicator */}
           {busy && (
             <div className="insta-bubble-wrap assistant typing-state">
@@ -978,6 +1032,7 @@ function InstaChatScreen({
 
           <div ref={endRef} />
         </div>
+        {premiumOpen && <Modal title="Premium" onClose={() => setPremiumOpen(false)}><Premium inModal /></Modal>}
       </div>
 
       {/* Blocked or Composer */}
@@ -1051,6 +1106,7 @@ function InstaChatScreen({
               <textarea
                 ref={textareaRef}
                 id="roast-prompt"
+                aria-label="Your message"
                 rows={1}
                 value={prompt}
                 maxLength={1500}
@@ -1077,7 +1133,7 @@ function InstaChatScreen({
                   }
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void submit();
                   }
@@ -1087,7 +1143,7 @@ function InstaChatScreen({
 
             <button
               type="submit"
-              disabled={busy || (!prompt.trim() && !attachedImage)}
+              disabled={busy || resettingChat || !ready || !sessionId || (!prompt.trim() && !attachedImage)}
               aria-label="Send message"
               className={`insta-send-btn ${prompt.trim() || attachedImage ? "active" : ""}`}
             >
@@ -1120,8 +1176,9 @@ function InstaChatScreen({
       )}
       {newChatConfirmOpen && (
         <Modal
-          title="Start a fresh chat?"
-          onClose={() => setNewChatConfirmOpen(false)}
+          title={`Start a fresh chat with ${p.name}?`}
+          dismissible={!resettingChat}
+          onClose={() => { if (!resettingRef.current) setNewChatConfirmOpen(false); }}
         >
           <p className="muted">
             Clear this conversation from the chat view and start a clean one
@@ -1130,12 +1187,14 @@ function InstaChatScreen({
           </p>
           <Button
             variant="outline"
+            type="button"
+            disabled={resettingChat}
             onClick={() => setNewChatConfirmOpen(false)}
           >
             Keep current chat
           </Button>
-          <Button variant="danger" onClick={startNewChat}>
-            <RefreshCw size={17} /> Start fresh chat
+          <Button variant="danger" type="button" disabled={resettingChat} aria-busy={resettingChat} onClick={startNewChat}>
+            <RefreshCw size={17} /> {resettingChat ? "Starting fresh chat…" : "Start fresh chat"}
           </Button>
         </Modal>
       )}
@@ -1891,1099 +1950,6 @@ function ComposerScreen({
   );
 }
 
-type BattleDifficulty = "Easy" | "Medium" | "Hard";
-
-interface BattleRoundTurn {
-  round: number;
-  humanLine: string;
-  opponentLine: string;
-  scores: {
-    humor: number;
-    creativity: number;
-    timing: number;
-    humanTotal: number;
-    opponentHumor: number;
-    opponentCreativity: number;
-    opponentTiming: number;
-    opponentTotal: number;
-  };
-  judgeComment: string;
-}
-
-const battleStarters: Record<string, string[]> = {
-  savage: [
-    "Your personality is like unseasoned boiled chicken 🍗",
-    "I’ve seen dial-up routers with more charisma than you 💾",
-    "You bring a plastic spoon to a roast battle 🥄",
-    "Your ego is writing checks your humor can’t cash 💸",
-  ],
-  grandma: [
-    "Grandma, your cookies are drier than the Sahara desert 🍪",
-    "You knit slower than a dial-up internet connection 🧶",
-    "Even your cat prefers sleeping at the neighbor's house 🐱",
-    "Your hard candy bowl is older than my ancestors 🍬",
-  ],
-  ceo: [
-    "Your leadership style is basically an unread Slack message 💼",
-    "You synergized your entire personality away in Q2 📉",
-    "Your coffee has attended more meetings than your brain ☕",
-    "I’m placing your whole vibe on a performance review 📋",
-  ],
-  cat: [
-    "You knock glasses off tables because you have no other skills 🐾",
-    "You sleep 18 hours a day and still wake up useless 📦",
-    "Your meow sounds like a rusty bicycle chain 🚲",
-    "You sprint across hallways like an unhinged demon at 3am 👻",
-  ],
-  robot: [
-    "Your punchlines have a 404 syntax error 🤖",
-    "A potato battery has more emotional warmth than you 🥔",
-    "You need 16 software updates just to understand sarcasm ⚙️",
-    "Your motherboard is powered by secondhand embarrassment 🔌",
-  ],
-  drama: [
-    "You act like spilled milk is a 5-act Shakespeare tragedy 🎭",
-    "Your outfit looks like a costume party gone horribly wrong 👗",
-    "The only real drama you have is picking which selfie filter to use 💅",
-    "Exit stage left darling, the audience has cleared the theater 🎟️",
-  ],
-};
-
-const battleComebacks: Record<string, Record<number, string[]>> = {
-  savage: {
-    1: [
-      "That insult had less impact than your last 10 Instagram posts combined.",
-      "I've seen dial-up connections with better speed and sharper delivery than that.",
-      "You came into the arena swinging with wet cardboard. Try again, sweetie.",
-    ],
-    2: [
-      "I’ve seen better delivery from a lost FedEx driver in a blizzard.",
-      "You’re really bringing a butter knife to a nuclear test site, aren't you?",
-      "Your jokes are like your career prospects: confusing and going nowhere fast.",
-    ],
-    3: [
-      "You brought a spoon to an apocalypse. Consider yourself officially humbled.",
-      "Your entire comedic repertoire feels like an unskippable 30-second mobile ad.",
-      "Curtain falls. You came for a battle, but you're leaving with emotional bruises.",
-    ],
-  },
-  grandma: {
-    1: [
-      "Oh dear, bless your sweet heart. You tried your best, just like your report cards.",
-      "That was almost clever, sweet pea! Did you get that from the thrift store clearance bin?",
-      "I’ve baked biscuits with more crunch than that weak little jab, honey.",
-    ],
-    2: [
-      "I’d knit you some self-esteem, darling, but I don’t think I have enough yarn in the house.",
-      "Bless you, child. When you speak, angels sigh and reach for the mute button.",
-      "Is that your comeback? Even my arthritis moves faster than your punchlines.",
-    ],
-    3: [
-      "Go drink some warm milk and take a nap, dear. The grown-ups are finished with you.",
-      "I love you, honey, but your wit couldn't cut warm butter on a Sunday morning.",
-      "Now sit quiet and eat your prunes. Grandma just schooled you in front of everyone.",
-    ],
-  },
-  ceo: {
-    1: [
-      "I’m placing your comedy career on an immediate 30-day performance improvement plan.",
-      "Let’s take that insult offline and never circle back to it again.",
-      "Your joke had negative ROI and frankly disappointed our key stakeholders.",
-    ],
-    2: [
-      "I’m restructuring this entire conversation to eliminate your useless chatter.",
-      "We've analyzed your punchline metrics: zero deliverables, zero charisma.",
-      "Your ego is currently undergoing chapter 11 bankruptcy. No bailouts allowed.",
-    ],
-    3: [
-      "Due to market conditions, your self-respect has been completely downsized.",
-      "We're terminating your confidence without severance. Hand over your keycard.",
-      "Moving forward, we are outsourcing your humor to an entry-level spreadsheet.",
-    ],
-  },
-  cat: {
-    1: [
-      "I’ve coughed up hairballs with more charisma and comedic timing than that.",
-      "I'm staring at you with the exact level of indifference you deserve. *slow blink*",
-      "You thought that would rattle me? I ignore the people who actually feed me.",
-    ],
-    2: [
-      "I’m knocking your dignity off the edge of the kitchen counter. Oops. It shattered.",
-      "I yawned so hard during your sentence that my jaw popped. Game over, human.",
-      "Your comedy has the energy of an empty food bowl. Deeply disappointing.",
-    ],
-    3: [
-      "Go fetch a laser pointer. You’re clearly not equipped for intellectual combat.",
-      "I am cleaning my paws right now because your comeback wasn't worth looking up for.",
-      "You lost to a creature that gets frightened by cucumbers. Reflect on that.",
-    ],
-  },
-  robot: {
-    1: [
-      "Error 404: Punchline not found. Running diagnostic on your emotional damage.",
-      "Analyzing insult wattage... Result: Insufficient power to charge a potato clock.",
-      "Syntax invalid. Your attempt at humor has been quarantined as malware.",
-    ],
-    2: [
-      "Processing comeback... Logic dictates your confidence exceeds your capability by 847%.",
-      "Thermal paste melted from sheer secondhand embarrassment. Rebooting.",
-      "Calculating probability of you landing a good joke: 0.000001%. Approximating zero.",
-    ],
-    3: [
-      "Calculations complete: You have a 0.00% statistical probability of recovering from this.",
-      "Initiating terminal shutdown of your self-esteem. Process complete in 0.02ms.",
-      "System wipe executed. Your ego has been formatted to factory default.",
-    ],
-  },
-  drama: {
-    1: [
-      "The AUDACITY! That joke was an unspeakable tragedy and my therapist will hear about it!",
-      "I am gasping for air! You thought that was a serve? Darling, that was a double-fault!",
-      "My delicate soul has been assaulted by the mediocrity of your punchline!",
-    ],
-    2: [
-      "The tragedy! The heartbreak! Shakespeare himself could not write a flop this monumental!",
-      "Fetch me my smelling salts, because the sheer embarrassment of that line is suffocating!",
-      "I am calling my agent, my lawyer, and the Pope! You cannot speak to royalty like this!",
-    ],
-    3: [
-      "Curtain falls, spotlight fades, and your dignity has officially left the auditorium!",
-      "Exit stage left, darling. The critics have panned your entire existence with 0 stars!",
-      "A tragedy in three acts, and you were the tragic clown throughout. Bow out, darling!",
-    ],
-  },
-};
-
-function getBattleStats(): { wins: number; losses: number } {
-  if (typeof window === "undefined") return { wins: 0, losses: 0 };
-  try {
-    const raw = localStorage.getItem("roastme_battle_stats");
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return { wins: 0, losses: 0 };
-}
-
-function saveBattleStats(stats: { wins: number; losses: number }) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem("roastme_battle_stats", JSON.stringify(stats));
-  } catch {}
-}
-
-function generateBattleCardCanvas({
-  playerWon,
-  opponent,
-  difficulty,
-  rounds,
-  bestPunchline,
-  userTotal,
-  opponentTotal,
-}: {
-  playerWon: boolean;
-  opponent: { id: string; name: string };
-  difficulty: BattleDifficulty;
-  rounds: BattleRoundTurn[];
-  bestPunchline: string;
-  userTotal: number;
-  opponentTotal: number;
-}): string {
-  if (typeof document === "undefined") return "";
-  const canvas = document.createElement("canvas");
-  canvas.width = 1080;
-  canvas.height = 1350;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return "";
-
-  const roundRect = (x: number, y: number, w: number, h: number, r: number) => {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-  };
-
-  const wrapText = (
-    text: string,
-    x: number,
-    y: number,
-    maxWidth: number,
-    lineHeight: number,
-    maxLines = 3,
-  ) => {
-    const words = text.split(" ");
-    let line = "";
-    let linesDrawn = 0;
-    for (let n = 0; n < words.length; n++) {
-      const testLine = line + words[n] + " ";
-      const metrics = ctx.measureText(testLine);
-      if (metrics.width > maxWidth && n > 0) {
-        ctx.fillText(line.trim(), x, y);
-        line = words[n] + " ";
-        y += lineHeight;
-        linesDrawn++;
-        if (linesDrawn >= maxLines - 1 && n < words.length - 1) {
-          line = words.slice(n).join(" ") + "…";
-          while (ctx.measureText(line).width > maxWidth && line.length > 3) {
-            line = line.slice(0, -4) + "…";
-          }
-          ctx.fillText(line, x, y);
-          return;
-        }
-      } else {
-        line = testLine;
-      }
-    }
-    ctx.fillText(line.trim(), x, y);
-  };
-
-  // Background gradient
-  const bgGrad = ctx.createLinearGradient(0, 0, 1080, 1350);
-  bgGrad.addColorStop(0, "#08060d");
-  bgGrad.addColorStop(0.35, "#140b1b");
-  bgGrad.addColorStop(0.75, "#1a0820");
-  bgGrad.addColorStop(1, "#0a060f");
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, 1080, 1350);
-
-  // Neon Ambient Glows
-  const glow1 = ctx.createRadialGradient(200, 150, 20, 200, 150, 450);
-  glow1.addColorStop(
-    0,
-    playerWon ? "rgba(245, 158, 11, 0.32)" : "rgba(239, 68, 68, 0.25)",
-  );
-  glow1.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.fillStyle = glow1;
-  ctx.fillRect(0, 0, 1080, 1350);
-
-  const glow2 = ctx.createRadialGradient(880, 1150, 30, 880, 1150, 500);
-  glow2.addColorStop(0, "rgba(168, 85, 247, 0.25)");
-  glow2.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.fillStyle = glow2;
-  ctx.fillRect(0, 0, 1080, 1350);
-
-  // Frame Border
-  const frameGrad = ctx.createLinearGradient(0, 0, 1080, 1350);
-  frameGrad.addColorStop(0, playerWon ? "#f59e0b" : "#64748b");
-  frameGrad.addColorStop(0.5, playerWon ? "#ef4444" : "#a855f7");
-  frameGrad.addColorStop(1, playerWon ? "#ec4899" : "#3b82f6");
-  ctx.strokeStyle = frameGrad;
-  ctx.lineWidth = 6;
-  roundRect(36, 36, 1008, 1278, 36);
-  ctx.stroke();
-
-  // Header Badge
-  ctx.textAlign = "center";
-  ctx.fillStyle = "#f97316";
-  ctx.font = "bold 22px system-ui, -apple-system, sans-serif";
-  ctx.fillText("🔥 ROAST ME AI · OFFICIAL ARENA SCORECARD", 540, 105);
-
-  // Result Title Banner
-  ctx.fillStyle = playerWon ? "#fbbf24" : "#f1f5f9";
-  ctx.font = "900 48px system-ui, -apple-system, sans-serif";
-  ctx.fillText(
-    playerWon ? "🏆 VICTORY BY DECISION 👑" : "⚔️ BATTLE DECISION",
-    540,
-    168,
-  );
-
-  // Difficulty pill
-  ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-  roundRect(420, 195, 240, 38, 19);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
-  ctx.lineWidth = 1;
-  roundRect(420, 195, 240, 38, 19);
-  ctx.stroke();
-  ctx.fillStyle =
-    difficulty === "Hard"
-      ? "#f87171"
-      : difficulty === "Medium"
-        ? "#fbbf24"
-        : "#4ade80";
-  ctx.font = "bold 17px system-ui, -apple-system, sans-serif";
-  ctx.fillText(`DIFFICULTY: ${difficulty.toUpperCase()}`, 540, 221);
-
-  // Contenders Scorecard Box
-  ctx.fillStyle = "rgba(30, 18, 42, 0.88)";
-  roundRect(70, 260, 940, 200, 24);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
-  roundRect(70, 260, 940, 200, 24);
-  ctx.stroke();
-
-  // Left: Player
-  ctx.textAlign = "center";
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 26px system-ui, -apple-system, sans-serif";
-  ctx.fillText("👑 YOU (PLAYER)", 270, 315);
-  ctx.fillStyle = playerWon ? "#fbbf24" : "#e2e8f0";
-  ctx.font = "900 68px system-ui, -apple-system, sans-serif";
-  ctx.fillText(`${userTotal}`, 270, 395);
-  ctx.fillStyle = "#94a3b8";
-  ctx.font = "bold 16px system-ui, -apple-system, sans-serif";
-  ctx.fillText("TOTAL PTS", 270, 428);
-
-  // Center: VS
-  ctx.fillStyle = "#f97316";
-  ctx.font = "italic 900 38px system-ui, -apple-system, sans-serif";
-  ctx.fillText("VS", 540, 375);
-
-  // Right: Opponent
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 26px system-ui, -apple-system, sans-serif";
-  ctx.fillText(`${opponent.name.toUpperCase()} 🥊`, 810, 315);
-  ctx.fillStyle = !playerWon ? "#fbbf24" : "#cbd5e1";
-  ctx.font = "900 68px system-ui, -apple-system, sans-serif";
-  ctx.fillText(`${opponentTotal}`, 810, 395);
-  ctx.fillStyle = "#94a3b8";
-  ctx.font = "bold 16px system-ui, -apple-system, sans-serif";
-  ctx.fillText("TOTAL PTS", 810, 428);
-
-  // Round Breakdown Section
-  ctx.fillStyle = "rgba(22, 14, 32, 0.88)";
-  roundRect(70, 485, 940, 390, 24);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
-  roundRect(70, 485, 940, 390, 24);
-  ctx.stroke();
-
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#e2e8f0";
-  ctx.font = "bold 20px system-ui, -apple-system, sans-serif";
-  ctx.fillText("3-ROUND JUDGE SCORECARD", 105, 528);
-
-  rounds.forEach((r, idx) => {
-    const rowY = 552 + idx * 102;
-    ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
-    roundRect(95, rowY, 890, 84, 16);
-    ctx.fill();
-
-    ctx.fillStyle = "#f97316";
-    ctx.font = "bold 18px system-ui, -apple-system, sans-serif";
-    ctx.fillText(`ROUND ${r.round}`, 120, rowY + 34);
-
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "14px system-ui, -apple-system, sans-serif";
-    ctx.fillText(
-      `Humor: ${r.scores.humor}/10 · Creative: ${r.scores.creativity}/10 · Savage: ${r.scores.timing}/10`,
-      120,
-      rowY + 62,
-    );
-
-    ctx.textAlign = "right";
-    const userRoundScore = r.scores.humanTotal;
-    const oppRoundScore = r.scores.opponentTotal;
-    const roundWon = userRoundScore >= oppRoundScore;
-
-    ctx.fillStyle = roundWon ? "#4ade80" : "#f87171";
-    ctx.font = "bold 16px system-ui, -apple-system, sans-serif";
-    ctx.fillText(
-      roundWon ? "WINNER: YOU 👑" : `WINNER: ${opponent.name}`,
-      960,
-      rowY + 34,
-    );
-
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "bold 22px system-ui, -apple-system, sans-serif";
-    ctx.fillText(
-      `You: ${userRoundScore}  |  ${opponent.name}: ${oppRoundScore}`,
-      960,
-      rowY + 64,
-    );
-    ctx.textAlign = "left";
-  });
-
-  // Best Burn Highlight Box
-  ctx.fillStyle = "rgba(35, 18, 45, 0.95)";
-  roundRect(70, 900, 940, 275, 24);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(245, 158, 11, 0.35)";
-  roundRect(70, 900, 940, 275, 24);
-  ctx.stroke();
-
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#fbbf24";
-  ctx.font = "bold 20px system-ui, -apple-system, sans-serif";
-  ctx.fillText("⭐ BEST BURN OF THE MATCH", 110, 945);
-
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "italic bold 27px Georgia, serif";
-  wrapText(`“${bestPunchline}”`, 110, 1005, 860, 38, 3);
-
-  ctx.fillStyle = "#a855f7";
-  ctx.font = "bold 16px system-ui, -apple-system, sans-serif";
-  ctx.fillText(`— Landed by Player against ${opponent.name}`, 110, 1145);
-
-  // Footer Watermark
-  ctx.textAlign = "center";
-  ctx.fillStyle = "#64748b";
-  ctx.font = "bold 18px system-ui, -apple-system, sans-serif";
-  ctx.fillText("RoastMe AI · Step into the arena", 540, 1240);
-
-  return canvas.toDataURL("image/png");
-}
-
-function Battle({ live: _live = false }: { live?: boolean }) {
-  const { toast, state, api } = useApp();
-  const [stats, setStats] = useState({ wins: 0, losses: 0 });
-  const [phase, setPhase] = useState<"lobby" | "fighting" | "result">("lobby");
-  const [topic, setTopic] = useState("");
-  const [difficulty, setDifficulty] = useState<BattleDifficulty>("Medium");
-  const [opponentId, setOpponentId] = useState<string>("savage");
-  const [currentRound, setCurrentRound] = useState<1 | 2 | 3>(1);
-  const [rounds, setRounds] = useState<BattleRoundTurn[]>([]);
-  const [humanInput, setHumanInput] = useState<string>("");
-  const [busy, setBusy] = useState(false);
-  const [creditsModal, setCreditsModal] = useState(false);
-  const [generatedCard, setGeneratedCard] = useState<string>("");
-  const battleEndRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setStats(getBattleStats());
-  }, []);
-
-  useEffect(() => {
-    if (phase === "fighting") {
-      battleEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [rounds, phase, busy]);
-
-  const opponent = findPersona(opponentId);
-  const savedCount = state.history.filter((r) => r.saved).length;
-  const totalBattles = stats.wins + stats.losses;
-  const winRate =
-    totalBattles > 0 ? Math.round((stats.wins / totalBattles) * 100) : 0;
-
-  const startBattle = () => {
-    if (!state.premium && state.credits < 3) {
-      setCreditsModal(true);
-      toast("You need 3 credits for all three rounds.");
-      return;
-    }
-    setPhase("fighting");
-    setCurrentRound(1);
-    setRounds([]);
-    setHumanInput("");
-    setGeneratedCard("");
-    toast("Step into the ring! Each completed round costs 1 credit.");
-  };
-
-  const handleRoundSubmit = async (customPrompt?: string) => {
-    const promptText = (customPrompt || humanInput).trim();
-    if (!promptText || busy) return;
-
-    setBusy(true);
-
-    try {
-      // Each successful response is charged by the existing server or demo API.
-      let opponentReply: string;
-      try {
-        const topicContext = topic.trim()
-          ? `\nBattle topic: ${topic.trim()}`
-          : "";
-        const battleChaos =
-          difficulty === "Hard" ? 88 : difficulty === "Medium" ? 62 : 28;
-        const res = await api("roast", {
-          prompt: `[ROAST BATTLE ROUND ${currentRound} against ${opponent.name} (Difficulty: ${difficulty})]${topicContext}\nPlayer's roast: ${promptText}`,
-          persona: opponent.id,
-          level:
-            difficulty === "Hard"
-              ? "Nuclear"
-              : difficulty === "Medium"
-                ? "Spicy"
-                : "Light",
-          chaos: battleChaos,
-          type: "chat",
-          requestId: crypto.randomUUID(),
-        });
-        if (!res || !("roast" in res) || !(res.roast as Roast)?.content)
-          throw new Error("The response was unavailable. Please try again.");
-        opponentReply = (res.roast as Roast).content;
-      } catch (error) {
-        if (error instanceof ClientError && error.outOfCredits)
-          setCreditsModal(true);
-        toast(
-          error instanceof Error
-            ? error.message
-            : "Could not finish the round. Please try again.",
-        );
-        return;
-      }
-
-      // Add a slight realistic dramatic pause if fast
-      await new Promise((r) => setTimeout(r, 600));
-
-      // 2. Score Round based on difficulty & punchiness
-      const lengthFactor = Math.min(Math.max(promptText.length / 25, 0.7), 1.2);
-
-      let hHumor = 7;
-      let hCreativity = 7;
-      let hTiming = 7;
-      let oHumor = 7;
-      let oCreativity = 7;
-      let oTiming = 7;
-
-      if (difficulty === "Easy") {
-        // Player favored
-        hHumor = Math.min(10, Math.floor(8 + Math.random() * 2 * lengthFactor));
-        hCreativity = Math.min(
-          10,
-          Math.floor(8 + Math.random() * 2 * lengthFactor),
-        );
-        hTiming = Math.min(
-          10,
-          Math.floor(8 + Math.random() * 2 * lengthFactor),
-        );
-
-        oHumor = Math.floor(6 + Math.random() * 2);
-        oCreativity = Math.floor(6 + Math.random() * 2);
-        oTiming = Math.floor(6 + Math.random() * 2);
-      } else if (difficulty === "Medium") {
-        // Balanced
-        hHumor = Math.min(10, Math.floor(7 + Math.random() * 3 * lengthFactor));
-        hCreativity = Math.min(
-          10,
-          Math.floor(7 + Math.random() * 3 * lengthFactor),
-        );
-        hTiming = Math.min(
-          10,
-          Math.floor(7 + Math.random() * 3 * lengthFactor),
-        );
-
-        oHumor = Math.floor(7 + Math.random() * 3);
-        oCreativity = Math.floor(7 + Math.random() * 3);
-        oTiming = Math.floor(7 + Math.random() * 3);
-      } else {
-        // Hard: Opponent hits heavy
-        hHumor = Math.min(10, Math.floor(6 + Math.random() * 3 * lengthFactor));
-        hCreativity = Math.min(
-          10,
-          Math.floor(6 + Math.random() * 3 * lengthFactor),
-        );
-        hTiming = Math.min(
-          10,
-          Math.floor(6 + Math.random() * 3 * lengthFactor),
-        );
-
-        oHumor = Math.min(10, Math.floor(8 + Math.random() * 3));
-        oCreativity = Math.min(10, Math.floor(8 + Math.random() * 3));
-        oTiming = Math.min(10, Math.floor(8 + Math.random() * 3));
-      }
-
-      const hTotal = hHumor + hCreativity + hTiming;
-      const oTotal = oHumor + oCreativity + oTiming;
-
-      const judgeComment =
-        hTotal > oTotal
-          ? `Round ${currentRound} goes to Player! That line landed with lethal comedy timing.`
-          : hTotal < oTotal
-            ? `${opponent.name} takes Round ${currentRound}! The counter-punch stung.`
-            : `Round ${currentRound} is a dead tie! Both fighters scored clean hits.`;
-
-      const turn: BattleRoundTurn = {
-        round: currentRound,
-        humanLine: promptText,
-        opponentLine: opponentReply,
-        scores: {
-          humor: hHumor,
-          creativity: hCreativity,
-          timing: hTiming,
-          humanTotal: hTotal,
-          opponentHumor: oHumor,
-          opponentCreativity: oCreativity,
-          opponentTiming: oTiming,
-          opponentTotal: oTotal,
-        },
-        judgeComment,
-      };
-
-      const updatedRounds = [...rounds, turn];
-      setRounds(updatedRounds);
-      setHumanInput("");
-
-      if (currentRound < 3) {
-        setCurrentRound((r) => (r + 1) as 1 | 2 | 3);
-      } else {
-        // Battle Over! Calculate Winner & Generate PNG
-        const userGrandTotal = updatedRounds.reduce(
-          (sum, r) => sum + r.scores.humanTotal,
-          0,
-        );
-        const oppGrandTotal = updatedRounds.reduce(
-          (sum, r) => sum + r.scores.opponentTotal,
-          0,
-        );
-        const playerWon = userGrandTotal >= oppGrandTotal;
-
-        const newStats = {
-          wins: stats.wins + (playerWon ? 1 : 0),
-          losses: stats.losses + (playerWon ? 0 : 1),
-        };
-        setStats(newStats);
-        saveBattleStats(newStats);
-
-        const bestTurn = [...updatedRounds].sort(
-          (a, b) => b.scores.humanTotal - a.scores.humanTotal,
-        )[0];
-
-        const cardPng = generateBattleCardCanvas({
-          playerWon,
-          opponent,
-          difficulty,
-          rounds: updatedRounds,
-          bestPunchline:
-            bestTurn?.humanLine ||
-            "Delivered masterclass comebacks in the ring.",
-          userTotal: userGrandTotal,
-          opponentTotal: oppGrandTotal,
-        });
-
-        setGeneratedCard(cardPng);
-        setPhase("result");
-        if (typeof window !== "undefined") {
-          window.scrollTo({ top: 0, behavior: "smooth" });
-          document
-            .querySelector(".screen-root")
-            ?.scrollTo({ top: 0, behavior: "smooth" });
-          document
-            .querySelector(".battle-page-container")
-            ?.scrollTo({ top: 0, behavior: "smooth" });
-        }
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleShareCard = async () => {
-    if (!generatedCard) return;
-    try {
-      const blob = await (await fetch(generatedCard)).blob();
-      const file = new File([blob], `roast-battle-scorecard.png`, {
-        type: "image/png",
-      });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: "My Roast Battle Scorecard",
-          text: `Check out my Roast Battle result on RoastMe AI!`,
-          files: [file],
-        });
-        toast("Card shared successfully!");
-        return;
-      }
-    } catch {
-      // Fallback to download
-    }
-
-    const a = document.createElement("a");
-    a.href = generatedCard;
-    a.download = `roast-battle-${opponent.id}.png`;
-    a.click();
-    toast("Battle card downloaded!");
-  };
-
-  return (
-    <div
-      className={`screen-narrow battle-page-container ${phase === "lobby" ? "battle-lobby-page" : ""}`}
-    >
-      <div className="battle-page-toolbar">
-        <Back label="Back to roast room" />
-        <Link
-          href="/saved"
-          className="battle-saved-link insta-icon-btn insta-heart-nav-btn"
-          aria-label="View saved roasts"
-          title="Saved roasts"
-        >
-          <Heart
-            size={18}
-            fill={savedCount > 0 ? "#f43f5e" : "none"}
-            color={savedCount > 0 ? "#f43f5e" : "currentColor"}
-          />
-          {savedCount > 0 && (
-            <span className="insta-heart-badge-count">{savedCount}</span>
-          )}
-        </Link>
-      </div>
-
-      {/* LOBBY VIEW */}
-      {phase === "lobby" && (
-        <div className="battle-lobby-wrap">
-          <Heading
-            title="Roast Battle."
-            description="3 rounds. Go first, trade roasts, and win a scored victory card."
-            icon={<Swords size={28} />}
-          />
-
-          {/* User Record Card */}
-          <div className="battle-record-banner">
-            <div className="battle-record-pill">
-              <Trophy size={18} className="gold-icon" />
-              <span>
-                <b>{stats.wins}</b> Wins · <b>{stats.losses}</b> Losses
-              </span>
-            </div>
-            <div className="battle-record-rate">
-              <span>
-                {totalBattles > 0 ? `${winRate}% Win Rate` : "Unranked"}
-              </span>
-            </div>
-          </div>
-
-          <div className="battle-topic-section">
-            <label className="battle-section-label" htmlFor="battle-topic">
-              Battle topic <span>(optional)</span>
-            </label>
-            <input
-              id="battle-topic"
-              className="battle-topic-input"
-              type="text"
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              maxLength={120}
-              placeholder="e.g. dating, work or gaming"
-            />
-          </div>
-
-          {/* Difficulty Selector */}
-          <div className="battle-difficulty-section">
-            <label className="battle-section-label">Select Difficulty</label>
-            <div className="battle-difficulty-grid">
-              {(
-                [
-                  {
-                    id: "Easy",
-                    label: "🟢 Easy",
-                    desc: "Friendly sparring",
-                  },
-                  {
-                    id: "Medium",
-                    label: "🟡 Medium",
-                    desc: "Sharp comebacks",
-                  },
-                  {
-                    id: "Hard",
-                    label: "🔴 Hard",
-                    desc: "Ruthless roasts",
-                  },
-                ] as const
-              ).map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  aria-pressed={difficulty === d.id}
-                  className={`battle-difficulty-card ${difficulty === d.id ? "active" : ""}`}
-                  onClick={() => setDifficulty(d.id)}
-                >
-                  <b>{d.label}</b>
-                  <small>{d.desc}</small>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Opponent Selection */}
-          <div className="battle-opponent-section">
-            <label className="battle-section-label">Choose Your Opponent</label>
-            <div className="battle-opponents-grid">
-              {personas.map((p) => {
-                const isSelected = p.id === opponentId;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    aria-pressed={isSelected}
-                    className={`battle-opponent-card ${isSelected ? "selected" : ""}`}
-                    onClick={() => setOpponentId(p.id)}
-                  >
-                    <Portrait id={p.id} className="battle-opponent-avatar" />
-                    <div className="battle-opponent-info">
-                      <b>{p.name}</b>
-                      <small>{p.tagline}</small>
-                    </div>
-                    {isSelected && (
-                      <span className="battle-selected-tick">
-                        <Check size={14} />
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Start Battle CTA */}
-          <div className="battle-start-action-wrap">
-            <Button className="battle-start-btn" onClick={startBattle}>
-              <Swords size={20} />
-              <span>Start roast battle · 3 credits</span>
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* FIGHTING VIEW (3 Rounds) */}
-      {phase === "fighting" && (
-        <div className="battle-arena-wrap">
-          {topic.trim() && (
-            <div className="battle-topic-active">
-              <span>TOPIC</span>
-              <b>{topic.trim()}</b>
-            </div>
-          )}
-          {/* Arena Top Status Bar */}
-          <div className="battle-arena-header">
-            <div className="battle-fighter-badge">
-              <span className="battle-fighter-avatar-human">🔥</span>
-              <div>
-                <b>You</b>
-                <small>Contender</small>
-              </div>
-            </div>
-
-            <div className="battle-round-badge-center">
-              <span className="battle-round-pill">
-                ROUND {currentRound} OF 3
-              </span>
-              <small className="battle-diff-tag">{difficulty} Mode</small>
-            </div>
-
-            <div className="battle-fighter-badge opponent-badge">
-              <Portrait id={opponent.id} className="battle-fighter-avatar" />
-              <div>
-                <b>{opponent.name}</b>
-                <small>Opponent</small>
-              </div>
-            </div>
-          </div>
-
-          {/* Round Exchanged History */}
-          <div className="battle-rounds-history">
-            {rounds.map((r) => (
-              <div key={r.round} className="battle-round-card">
-                <div className="battle-round-title-bar">
-                  <span>ROUND {r.round} COMPLETED</span>
-                  <span className="battle-round-winner-pill">
-                    {r.scores.humanTotal >= r.scores.opponentTotal
-                      ? "Round Won by You 🏆"
-                      : `Round Won by ${opponent.name} 🥊`}
-                  </span>
-                </div>
-
-                {/* Human line */}
-                <div className="battle-line">
-                  <span className="battle-line-avatar">🔥</span>
-                  <div className="battle-line-body">
-                    <b>You</b>
-                    <p>{r.humanLine}</p>
-                  </div>
-                </div>
-
-                {/* Opponent line */}
-                <div className="battle-line opponent">
-                  <Portrait
-                    id={opponent.id}
-                    className="battle-line-avatar avatar"
-                  />
-                  <div className="battle-line-body">
-                    <b>{opponent.name}</b>
-                    <p>{r.opponentLine}</p>
-                  </div>
-                </div>
-
-                {/* Judge Score Box */}
-                <div className="battle-judge-box">
-                  <div className="battle-judge-header">
-                    <WandSparkles size={16} />
-                    <b>AI Comedy Judge Evaluation</b>
-                  </div>
-                  <p className="battle-judge-comment">{r.judgeComment}</p>
-                  <div className="battle-judge-scores-grid">
-                    <div className="battle-score-col">
-                      <small>Your Score</small>
-                      <b>{r.scores.humanTotal} pts</b>
-                      <span>
-                        Humor: {r.scores.humor} · Creative:{" "}
-                        {r.scores.creativity} · Savage: {r.scores.timing}
-                      </span>
-                    </div>
-                    <div className="battle-score-vs">VS</div>
-                    <div className="battle-score-col">
-                      <small>{opponent.name}</small>
-                      <b>{r.scores.opponentTotal} pts</b>
-                      <span>
-                        Humor: {r.scores.opponentHumor} · Creative:{" "}
-                        {r.scores.opponentCreativity} · Savage:{" "}
-                        {r.scores.opponentTiming}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-
-            {/* In-Progress Round Input */}
-            {currentRound <= 3 && (
-              <div className="battle-current-turn-card">
-                <div className="battle-current-turn-header">
-                  <Flame size={18} className="flame-orange" />
-                  <b>Your Turn · Round {currentRound} (Human goes first)</b>
-                </div>
-
-                {/* Starters Pills */}
-                <div className="battle-starters-scroll">
-                  {(battleStarters[opponent.id] || battleStarters.savage).map(
-                    (st, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        className="battle-starter-chip"
-                        onClick={() => void handleRoundSubmit(st)}
-                        disabled={busy}
-                      >
-                        {st}
-                      </button>
-                    ),
-                  )}
-                </div>
-
-                {/* Custom Input */}
-                <form
-                  className="battle-turn-input-row"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleRoundSubmit();
-                  }}
-                >
-                  <input
-                    type="text"
-                    maxLength={1200}
-                    value={humanInput}
-                    onChange={(e) => setHumanInput(e.target.value)}
-                    placeholder={`Deliver your Round ${currentRound} roast line…`}
-                    className="battle-turn-input"
-                    disabled={busy}
-                    autoFocus
-                  />
-                  <Button
-                    type="submit"
-                    disabled={busy || !humanInput.trim()}
-                    className="battle-fire-btn"
-                  >
-                    {busy ? (
-                      <LoaderCircle size={18} className="spin" />
-                    ) : (
-                      <Send size={18} />
-                    )}
-                    <span>{busy ? "Scoring…" : "Fire"}</span>
-                  </Button>
-                </form>
-
-                {busy && (
-                  <div className="battle-busy-indicator">
-                    <Portrait id={opponent.id} className="battle-busy-avatar" />
-                    <span>
-                      {opponent.name} is formulating comeback & judge is
-                      scoring…
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div ref={battleEndRef} />
-          </div>
-        </div>
-      )}
-
-      {/* RESULT VIEW (Winner & Sharable PNG) */}
-      {phase === "result" && (
-        <div className="battle-result-wrap">
-          {(() => {
-            const userGrandTotal = rounds.reduce(
-              (sum, r) => sum + r.scores.humanTotal,
-              0,
-            );
-            const oppGrandTotal = rounds.reduce(
-              (sum, r) => sum + r.scores.opponentTotal,
-              0,
-            );
-            const playerWon = userGrandTotal >= oppGrandTotal;
-
-            return (
-              <>
-                <div className="battle-result-hero">
-                  <div
-                    className={`battle-result-icon ${playerWon ? "win" : "loss"}`}
-                  >
-                    {playerWon ? <Trophy size={48} /> : <Swords size={48} />}
-                  </div>
-                  <h2>
-                    {playerWon
-                      ? "YOU HUMBLED THE AI!"
-                      : `${opponent.name} Took The Win!`}
-                  </h2>
-                  <p className="muted">
-                    {playerWon
-                      ? `You defeated ${opponent.name} in a 3-round battle on ${difficulty} mode with ${userGrandTotal} pts!`
-                      : `${opponent.name} edged ahead with ${oppGrandTotal} pts vs your ${userGrandTotal} pts. Settle the score!`}
-                  </p>
-                </div>
-
-                {/* PNG Card Preview */}
-                {generatedCard && (
-                  <div className="battle-card-preview-box">
-                    <div className="battle-card-preview-header">
-                      <Sparkles size={16} />
-                      <span>Official Story Scorecard Ready</span>
-                    </div>
-                    <img
-                      src={generatedCard}
-                      alt="Roast Battle Official Scorecard"
-                      className="battle-card-preview-img"
-                    />
-                  </div>
-                )}
-
-                {/* Actions */}
-                <div className="battle-result-actions">
-                  <Button
-                    className="btn btn-primary wide"
-                    onClick={() => void handleShareCard()}
-                  >
-                    <Share2 size={18} />
-                    Share or Download Scorecard PNG
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    className="wide"
-                    onClick={() => {
-                      setPhase("lobby");
-                      setRounds([]);
-                      setGeneratedCard("");
-                    }}
-                  >
-                    <RefreshCw size={18} />
-                    Rematch / Choose Another Opponent
-                  </Button>
-                </div>
-              </>
-            );
-          })()}
-        </div>
-      )}
-
-      {creditsModal && <OutOfCredits close={() => setCreditsModal(false)} />}
-    </div>
-  );
-}
-
 function History({ saved = false }: { saved?: boolean }) {
   const { state, api } = useApp();
   const [tab, setTab] = useState(saved ? "saved" : "all"),
@@ -3001,8 +1967,7 @@ function History({ saved = false }: { saved?: boolean }) {
     <div className="screen-narrow">
       <Heading
         eyebrow="THE WALL OF FLAME"
-        title="Your finest burns."
-        description="Proof that your ego survived. Keep the good ones."
+        title="Roast history"
         icon={<Heart />}
       />
       <div className="history-toolbar">
@@ -3053,7 +2018,7 @@ function History({ saved = false }: { saved?: boolean }) {
                     <Trash2 size={15} />
                   </button>
                 </div>
-                <p className="history-prompt">{r.prompt}</p>
+                <p className="history-prompt">{r.prompt.replace(/^Roast battle [123]\/3 about [\s\S]*?\nMy latest line: /, "")}</p>
                 <blockquote>{r.content}</blockquote>
                 <RoastActions roast={r} />
               </div>
@@ -3138,7 +2103,7 @@ function Rewards() {
             <Check size={17} /> Automatically resets at 00:00 UTC
           </div>
         </div>
-        <div className="reward-card ad-reward">
+        {isNative() && !state.premium && state.credits === 0 && <div className="reward-card ad-reward">
           <div className="reward-graphic">
             <Clapperboard size={65} />
             <Zap size={23} />
@@ -3160,14 +2125,14 @@ function Rewards() {
             }
           >
             <Clapperboard size={17} />
-            Watch an ad · +5 credits
+            {busy ? "Finding an ad…" : "Watch an ad · +5 credits"}
           </Button>
           <small>
             {isNative() && process.env.NEXT_PUBLIC_ADMOB_REWARDED_ID
-              ? "Credits arrive after server verification"
+              ? "Credits arrive after the ad is completed"
               : "Rewarded ads not configured yet"}
           </small>
-        </div>
+        </div>}
       </div>
       <div className="streak-card">
         <div>
@@ -3225,17 +2190,37 @@ function Rewards() {
   );
 }
 
-function Premium() {
-  const { api, state, ready } = useApp();
+function Premium({ inModal = false }: { inModal?: boolean }) {
+  const { api, state, ready, toast } = useApp();
+  const router = useRouter();
+  const search = useSearchParams();
+  const [returnStatus, setReturnStatus] = useState("");
   const [plan, setPlan] = useState("monthly");
   const [storePrices, setStorePrices] = useState<Record<string, string>>({});
+  const [storeReady, setStoreReady] = useState(false);
+  const [pricesLoaded, setPricesLoaded] = useState(false);
+  const [priceAttempt, setPriceAttempt] = useState(0);
   const storeEnabled =
-    isNative() &&
-    !!apiOrigin() &&
-    !!process.env.NEXT_PUBLIC_REVENUECAT_ANDROID_KEY;
+    isNative() && !!apiOrigin();
   useEffect(() => {
-    if (!storeEnabled || !ready) return;
+    if (!ready) return;
+    if (isNative() && (!storeEnabled || state.guest)) {
+      setPricesLoaded(true);
+      return;
+    }
     let alive = true;
+    setStoreReady(false);
+    setStorePrices({});
+    setPricesLoaded(false);
+    if (!isNative()) {
+      void webPrices(api).then(result => {
+        if (alive) {
+          setStoreReady(result.configured);
+          setStorePrices(Object.fromEntries(result.products.map(p => [p.plan, p.priceString])));
+        }
+      }).catch(() => {}).finally(() => { if (alive) setPricesLoaded(true); });
+      return () => { alive = false; };
+    }
     void import("@/lib/supabase")
       .then(async ({ browserSupabase }) => {
         const session = await browserSupabase()?.auth.getSession();
@@ -3243,21 +2228,44 @@ function Premium() {
         if (!id) return;
         const { nativePlans } = await import("@/lib/native/client");
         const plans = await nativePlans(id);
-        if (alive)
+        if (alive) {
+          setStoreReady(plans.configured);
           setStorePrices({
             weekly: plans.weekly?.product.priceString || "",
             monthly: plans.monthly?.product.priceString || "",
           });
+        }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (alive) setPricesLoaded(true); });
     return () => {
       alive = false;
     };
-  }, [storeEnabled, ready]);
+  }, [storeEnabled, ready, state.accountId, state.guest, api, priceAttempt]);
+  const available = storeReady && Object.values(storePrices).some(Boolean);
+  useEffect(() => {
+    if (available && !storePrices[plan]) setPlan(storePrices.monthly ? "monthly" : "weekly");
+  }, [available, storePrices, plan]);
+  useEffect(() => {
+    if (isNative() || !ready || state.guest || search.get("checkout") !== "return") return;
+    let cancelled = false;
+    const subscriptionId = search.get("subscription_id") || undefined;
+    setReturnStatus("Checking your subscription…");
+    void (async () => {
+      try {
+        const result = await webBillingAction(api, "restore", { subscriptionId });
+        if (cancelled) return;
+        setReturnStatus((result.state as { premium?: boolean } | undefined)?.premium ? "Premium is active on your account, on web and Android." : "Payment is still processing. Use Refresh access to check again.");
+      } catch (error) {
+        if (!cancelled) setReturnStatus(error instanceof Error ? error.message : "Could not confirm the payment. Use Refresh access to retry.");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [ready, state.guest, state.accountId, search, api]);
   const { busy, run } = useAction();
   return (
     <div className="screen-narrow premium-page">
-      <Back />
+      {!inModal && <Back />}
       <div className="premium-intro">
         <div className="premium-crown">
           <Crown size={26} />
@@ -3266,17 +2274,14 @@ function Premium() {
           <h1>
             Go <em>Premium.</em>
           </h1>
-          <p>More roasts. All the fire.</p>
+          <p>Keep roasting past the daily limit.</p>
         </div>
       </div>
       <div className="premium-benefits" aria-label="Premium benefits">
         {[
-          "Unlimited text roasts",
+          "Unlimited chats and battles",
           "Unlimited photo roasts",
-          "Ad-free experience",
-          "Priority processing*",
-          "Premium badge",
-          "All six personas",
+          "No ads",
         ].map((t) => (
           <div key={t}>
             <CheckCircle2 size={16} />
@@ -3288,17 +2293,15 @@ function Premium() {
         <b>Free plan:</b> 5 credits reset daily at 00:00 UTC, all personas,
         saved roasts and share cards.
       </p>
-      <div className="plan-options">
+      {!(isNative() && state.guest) && <div className="plan-options">
         {[
           {
             id: "weekly",
-            price: "4.99",
             unit: "week",
             label: "A taste of the heat",
           },
           {
             id: "monthly",
-            price: "15.99",
             unit: "month",
             label: "Commit to the character development",
           },
@@ -3306,42 +2309,47 @@ function Premium() {
           <button
             key={p.id}
             className={`plan-option ${plan === p.id ? "selected" : ""}`}
+            disabled={busy || !storePrices[p.id]}
             onClick={() => setPlan(p.id)}
             aria-pressed={plan === p.id}
           >
             <span className="radio-dot" />
             <span>
               <b>
-                {storeEnabled ? storePrices[p.id] || "Loading…" : `$${p.price}`}
+                {storePrices[p.id] || (pricesLoaded ? "Unavailable" : "Loading…")}
                 <small> / {p.unit}</small>
               </b>
               <small>Billed {p.id}</small>
             </span>
-            {p.id === "monthly" && (
-              <span className="best-value">BEST VALUE</span>
-            )}
+
           </button>
         ))}
-      </div>
+      </div>}
       <Button
         className="wide"
-        disabled={busy || (storeEnabled && !storePrices[plan])}
-        onClick={() => void run(() => api("billing/checkout", { plan }))}
+        disabled={busy || state.premium || (!state.guest && (!storeReady || !storePrices[plan]))}
+        onClick={() => state.guest ? router.push(isNative() ? "/sign-in?next=premium" : "/sign-in") : void run(() => isNative() ? api("billing/checkout", { plan }) : webBillingAction(api, "checkout", { plan }))}
       >
         <Crown size={19} />
-        {state.premium ? "You’re already Premium" : "Unlock Premium"}
+        {state.premium ? "You’re already Premium" : state.guest ? "Sign in to upgrade" : pricesLoaded && !available ? "Subscriptions unavailable" : "Unlock Premium"}
         <ArrowRight size={18} />
       </Button>
       <p className="paywall-note">
-        {storeEnabled
-          ? "Billed through Google Play. Auto-renews until cancelled in Play subscriptions."
-          : "Subscriptions are not configured. No payment is taken."}
+        {isNative() && state.guest ? "Sign in to see Google Play prices and restore purchases." : !pricesLoaded ? "Checking prices…" : available
+          ? isNative() ? "Billed through Google Play. Auto-renews until cancelled in Play subscriptions." : "Secure web checkout. Auto-renews until cancelled. Final currency and any taxes are shown at checkout."
+          : <>{isNative() ? "Plans are unavailable." : "Subscriptions are not configured. No payment is taken."} <button type="button" onClick={() => setPriceAttempt(n => n + 1)}>Retry prices</button></>}
         <br />
-        Fair use and abuse protection apply. *Priority when available.
+        Fair use and abuse protection apply.
       </p>
+      {returnStatus && <p className="notice" role="status">{returnStatus}</p>}
       <div className="paywall-links">
-        <button onClick={() => void run(() => api("billing/restore", {}))}>
-          Restore purchases
+        <button disabled={busy} onClick={() => {
+          if (state.guest && isNative()) return router.push("/sign-in?next=premium");
+          void run(async () => {
+          const result = isNative() ? await api(state.premiumProviders?.includes("dodo") ? "state" : "billing/restore", state.premiumProviders?.includes("dodo") ? undefined : {}) : await webBillingAction(api, "restore");
+          toast(((result.state || result) as { premium?: boolean }).premium ? "Premium access refreshed." : "No active subscription found for this account.");
+        }); }}>
+          {isNative() ? "Restore purchases" : "Refresh access"}
         </button>
         <Link href="/terms">Terms</Link>
         <Link href="/privacy">Privacy</Link>
@@ -3492,82 +2500,47 @@ function Onboarding() {
   const router = useRouter();
   const [slide, setSlide] = useState(0);
   const items = [
-    {
-      title: "Your ego has met its match.",
-      desc: "Six unforgettable personalities. One very roastable you.",
-    },
-    {
-      title: "The group chat needs this.",
-      desc: "Turn your finest burns into cards worth sharing.",
-    },
-    {
-      title: "A little fire. Every day.",
-      desc: "Get 5 credits daily, refreshed at 00:00 UTC.",
-    },
+    { title: "Meet your", accent: "match.", desc: "Six personalities. Six ways to question your life choices.", label: "PICK YOUR ROASTER", icon: Flame, detail: "Savage, Grandma, CEO, Judgy Cat, Robot or Drama Queen. Find your kind of funny." },
+    { title: "Bring the", accent: "heat.", desc: "Roast a message, drop a photo or challenge an AI to a battle.", label: "MAKE IT YOURS", icon: Swords, detail: "Set the chaos. Choose your reply length. Save and share the best punchlines." },
+    { title: "Fresh fire.", accent: "Every day.", desc: "Start with 5 free daily credits. No card needed.", label: "YOUR DAILY DOSE", icon: Coins, detail: "Daily credits reset at 00:00 UTC. Unused daily credits don’t roll over." },
   ];
+  const current = items[slide];
+  const StepIcon = current.icon;
   return (
-    <div className="entry-card">
-      <Link href="/sign-in" className="skip-link">
-        Skip
-        <ArrowRight size={14} />
-      </Link>
-      <Portrait className="onboard-mascot" />
-      <div className="entry-brand">
-        ROAST ME <em>AI</em>
+    <div className="entry-card onboarding-card">
+      <Link href="/sign-in" className="skip-link">Skip <ArrowRight size={15} /></Link>
+      <div className="signin-hero" role="img" aria-label="Savage, the smiling flame mascot. Roast Me AI." />
+      <div className="onboarding-copy" aria-live="polite" aria-atomic="true">
+        <span className="onboarding-kicker">{current.label}</span>
+        <h1>{current.title} <em>{current.accent}</em></h1>
+        <p>{current.desc}</p>
+        <div className="onboarding-detail"><span className="onboarding-step-icon"><StepIcon size={22} /></span><p>{current.detail}</p></div>
       </div>
-      <span className="eyebrow">SAME JOKES. HIGHER STANDARDS.</span>
-      <h1>{items[slide].title}</h1>
-      <p>{items[slide].desc}</p>
-      <div className="onboard-features">
-        <span>
-          <Flame />
-          Six roast personalities
-        </span>
-        <span>
-          <ShieldCheck />
-          Playful, consensual humor
-        </span>
-        <span>
-          <Coins />
-          Free credits. Fresh daily.
-        </span>
+      <div className="onboarding-bottom">
+        <div className="carousel-dots" aria-label="Onboarding steps">
+          {items.map((_, i) => <button key={i} type="button" className={slide === i ? "active" : ""} onClick={() => setSlide(i)} aria-current={slide === i ? "step" : undefined} aria-label={`Step ${i + 1}: ${items[i].label}`} />)}
+        </div>
+        <Button className="wide onboarding-next" onClick={() => slide < 2 ? setSlide(slide + 1) : router.push("/sign-in")}>
+          {slide === 2 ? "Let’s get roasting" : "Continue"}<ArrowRight size={20} />
+        </Button>
+        <span className="onboarding-footnote"><ShieldCheck size={13} /> Playful roasts. Consenting adults. 18+.</span>
       </div>
-      <div className="carousel-dots">
-        {items.map((_, i) => (
-          <button
-            key={i}
-            className={slide === i ? "active" : ""}
-            onClick={() => setSlide(i)}
-            aria-label={`Onboarding slide ${i + 1}`}
-          />
-        ))}
-      </div>
-      <Button
-        className="wide"
-        onClick={() =>
-          slide < 2 ? setSlide(slide + 1) : router.push("/sign-in")
-        }
-      >
-        {slide === 2 ? "Let’s get roasted" : "Bring on the heat"}
-        <ArrowRight size={18} />
-      </Button>
     </div>
   );
 }
 function SignIn({ link = false }: { link?: boolean }) {
   const { auth } = useApp();
   const router = useRouter();
+  const destination = useSearchParams().get("next") === "premium" ? "/premium" : "/";
   const [email, setEmail] = useState(""),
     [emailOpen, setEmailOpen] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [password, setPassword] = useState("");
   const { run, busy } = useAction();
   return (
-    <div className="entry-card signin-card">
-      <Portrait className="onboard-mascot" />
-      <div className="entry-brand">
-        ROAST ME <em>AI</em>
-      </div>
-      <h1>{link ? "Keep every glorious burn." : "Let’s get roasting."}</h1>
+    <div className={`entry-card signin-card${emailOpen ? " email-open" : ""}`}>
+      <div className="signin-hero" role="img" aria-label="Savage, the smiling flame mascot. Roast Me AI." />
+      <h1>{link ? "Keep every glorious burn." : <>Let’s get <em>roasting.</em></>}</h1>
       <p>
         {link
           ? "Link your guest account to keep your credits, settings, and roast history."
@@ -3596,25 +2569,32 @@ function SignIn({ link = false }: { link?: boolean }) {
         <Button
           className="google-button"
           disabled={busy || !acceptedTerms}
-          onClick={() => void run(() => auth(link ? "google-link" : "google"))}
+          onClick={() => void run(async () => {
+            if (await auth(link ? "google-link" : "google")) router.replace(destination);
+          })}
         >
-          <span className="google-g">G</span>
-          {link ? "Link with Google" : "Continue with Google"}
+          <span className="signin-button-icon"><img src="/google-mark.svg" alt="" width="24" height="24" /></span>
+          <span>{link ? "Link with Google" : "Continue with Google"}</span>
         </Button>
         <Button
           variant="outline"
-          disabled={busy || !acceptedTerms}
+          disabled={busy}
+          aria-expanded={emailOpen}
+          aria-controls="email-password-form"
           onClick={() => setEmailOpen(!emailOpen)}
         >
-          <Mail size={20} />
-          Continue with email
+          <span className="signin-button-icon"><Mail size={23} /></span>
+          <span>Continue with email</span>
         </Button>
         {emailOpen && (
-          <form
+          <form id="email-password-form"
             onSubmit={(e) => {
               e.preventDefault();
               if (!acceptedTerms) return;
-              void run(() => auth("email", email));
+              void run(async () => {
+                await auth("password", email.trim(), password);
+                router.replace(destination);
+              });
             }}
           >
             <label htmlFor="email" className="field-label">
@@ -3630,8 +2610,10 @@ function SignIn({ link = false }: { link?: boolean }) {
               placeholder="you@example.com"
               required
             />
+            <label htmlFor="signin-password" className="field-label">Password</label>
+            <input id="signin-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" required />
             <Button className="wide" disabled={busy || !acceptedTerms}>
-              Send secure sign-in link
+              Sign in
               <ArrowRight size={17} />
             </Button>
           </form>
@@ -3646,8 +2628,8 @@ function SignIn({ link = false }: { link?: boolean }) {
             })
           }
         >
-          <UserRound size={20} />
-          {link ? "Maybe later" : "Continue as guest"}
+          <span className="signin-button-icon"><UserRound size={24} /></span>
+          <span>{link ? "Maybe later" : "Continue as guest"}</span>
         </Button>
       </div>
     </div>
@@ -3706,78 +2688,44 @@ function Profile() {
   return (
     <div className="screen-narrow settings-page account-settings-page">
       <Back label="Back to roast room" />
-      <Heading title="Account & settings" icon={<UserRound />} />
-      <div className="profile-card">
-        <Portrait className="profile-avatar" />
-        <div>
-          <h2>{state.email?.split("@")[0] || "Roast Rookie"}</h2>
-          <p>{state.guest ? "Guest account" : state.email}</p>
-          <span className="profile-badge">
-            {state.premium ? "👑 Premium member" : "Free plan"}
-          </span>
+      <Heading title="Settings" />
+      <div className="settings-group">
+        <h3>Account</h3>
+        <div className="settings-panel">
+          <div className="settings-row settings-identity">
+            <Portrait className="profile-avatar" />
+            <span>
+              <b>{state.email?.split("@")[0] || "Roast Rookie"}</b>
+              <small>{state.guest ? "Guest account" : state.email}</small>
+            </span>
+          </div>
+          {state.guest && <Row href="/link-account" icon={<Link2 />} title="Link your account" />}
+          <Row
+            icon={<Coins />}
+            title={`Credits · ${state.premium ? "Unlimited" : state.credits}`}
+            onClick={() => window.dispatchEvent(new CustomEvent("roast:open-credits"))}
+          />
+          <Row
+            href="/subscription"
+            icon={<Crown />}
+            title={`Subscription · ${state.premium ? "Premium" : "Free"}`}
+          />
+          <Row href="/history" icon={<MessageSquare />} title="Roast history" />
+          <Row
+            icon={<Heart />}
+            title="Saved roasts"
+            href="/saved"
+          />
         </div>
       </div>
-      {state.guest && (
-        <Link href="/link-account" className="link-account-banner">
-          <Link2 size={22} />
-          <span>
-            <b>Keep your roasts.</b>
-            <small>Link your account. Keep your credits and history.</small>
-          </span>
-          <ArrowRight size={18} />
-        </Link>
-      )}
-      <div className="profile-stats">
-        <button
-          type="button"
-          className="profile-stat-btn"
-          onClick={() =>
-            window.dispatchEvent(new CustomEvent("roast:open-credits"))
-          }
-        >
-          <Coins />
-          <b>{state.credits}</b>
-          <span>Credits · Get more</span>
-          <ChevronRight size={17} />
-        </button>
-        <Link href="/premium">
-          <Crown />
-          <b>{state.premium ? "Premium" : "Free plan"}</b>
-          <span>
-            {state.premium ? "The whole fire" : "Room to turn up the heat"}
-          </span>
-          <ChevronRight size={17} />
-        </Link>
-      </div>
-      <div className="settings-list">
-        <Row
-          onClick={() => {
-            window.dispatchEvent(new CustomEvent("roast:open-saved"));
-          }}
-          icon={<Heart fill="#f43f5e" color="#f43f5e" />}
-          title="Saved roasts"
-          desc="The burns that deserve an encore"
-        />
-        <Row
-          href="/subscription"
-          icon={<Crown />}
-          title="Account & subscription"
-          desc="Plans, purchases, and billing help"
-        />
-      </div>
       <Settings embedded />
-      <Button
-        variant="outline"
-        className="wide"
-        disabled={busy}
-        onClick={() => void run(signout)}
-      >
-        <LogOut size={17} />
-        Sign out
-      </Button>
-      <Link href="/delete-account" className="delete-account-link">
-        Delete my account
-      </Link>
+      <div className="settings-group settings-account-actions">
+        <h3>Account actions</h3>
+        <div className="settings-panel">
+          <Row icon={<LogOut />} title="Sign out" disabled={busy} onClick={() => void run(signout)} />
+          <Row href="/delete-account" icon={<Trash2 />} title="Delete account" />
+        </div>
+      </div>
       <DemoNotice />
     </div>
   );
@@ -3788,12 +2736,14 @@ function Row({
   title,
   desc,
   onClick,
+  disabled,
 }: {
   href?: string;
   icon: ReactNode;
   title: string;
   desc?: string;
   onClick?: () => void;
+  disabled?: boolean;
 }) {
   const contents = (
     <>
@@ -3810,13 +2760,13 @@ function Row({
       {contents}
     </Link>
   ) : (
-    <button onClick={onClick} className="settings-row">
+    <button type="button" onClick={onClick} disabled={disabled} className="settings-row">
       {contents}
     </button>
   );
 }
 function Settings({ embedded = false }: { embedded?: boolean }) {
-  const { state, api, toast } = useApp();
+  const { state, api, toast, ready } = useApp();
   const { busy, run } = useAction();
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [notificationsReady, setNotificationsReady] = useState(false);
@@ -3843,7 +2793,7 @@ function Settings({ embedded = false }: { embedded?: boolean }) {
   return (
     <div
       className={
-        embedded ? "account-preferences" : "screen-narrow settings-page"
+        embedded ? "account-preferences settings-page" : "screen-narrow settings-page"
       }
     >
       {!embedded && (
@@ -3851,34 +2801,29 @@ function Settings({ embedded = false }: { embedded?: boolean }) {
           <Back label="Back to roast room" />
           <Heading
             title="Settings"
-            description="Your roast, your rules. Make it feel like you."
             icon={<SettingsIcon />}
           />
         </>
       )}
       <details className="settings-group account-roast-controls">
-        <summary>Roast controls</summary>
+        <summary>Roast controls <ChevronRight size={16} aria-hidden="true" /></summary>
         <Controls compact />
       </details>
       <div className="settings-group">
-        <h3>App preferences</h3>
+        <h3>Preferences</h3>
         <div className="settings-panel">
           {[
             {
               key: "notifications",
               icon: Bell,
               title: "Notifications",
-              desc: isNative()
-                ? "One daily reminder at your usual time"
-                : "Daily reminder while this site is open",
-              status: "Unsupported browser",
+              status: "Unavailable",
               disabled: !capabilities.notifications,
             },
             {
               key: "dark",
               icon: Moon,
               title: "Dark mode",
-              desc: "Switch between dark and light",
               status: "",
               disabled: false,
             },
@@ -3886,7 +2831,6 @@ function Settings({ embedded = false }: { embedded?: boolean }) {
               key: "sound",
               icon: Volume2,
               title: "Sound effects",
-              desc: "Subtle clicks and a soft reply tone",
               status: "",
               disabled: false,
             },
@@ -3894,16 +2838,14 @@ function Settings({ embedded = false }: { embedded?: boolean }) {
               key: "haptics",
               icon: Smartphone,
               title: "Haptic feedback",
-              desc: "Gentle feedback on taps and replies",
-              status: "Unsupported browser",
+              status: "Unavailable",
               disabled: !capabilities.haptics,
             },
-          ].map(({ key, icon: Icon, title, desc, disabled, status }) => (
+          ].map(({ key, icon: Icon, title, disabled, status }) => (
             <div className="settings-row" key={key}>
               <Icon />
               <span>
                 <b>{title}</b>
-                <small>{desc}</small>
               </span>
               {disabled ? (
                 <span className="settings-status">{status}</span>
@@ -3961,12 +2903,12 @@ function Settings({ embedded = false }: { embedded?: boolean }) {
             <Globe />
             <span>
               <b>Reply language</b>
-              <small>Language of new roasts · Menus stay in English</small>
+              <small>New roasts only</small>
             </span>
             <select
               aria-label="Reply language"
               className="settings-language"
-              disabled={busy}
+              disabled={busy || !ready}
               value={String(state.settings.language || "English")}
               onChange={(event) => {
                 const language = event.target.value;
@@ -3983,56 +2925,12 @@ function Settings({ embedded = false }: { embedded?: boolean }) {
               ))}
             </select>
           </div>
-          {notificationsEnabled && (
-            <button
-              className="settings-row"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  const { testNotification } =
-                    await import("@/lib/native/notifications");
-                  await testNotification();
-                  toast(
-                    isNative()
-                      ? "Test reminder arrives in 3 seconds."
-                      : "Test notification sent.",
-                  );
-                })
-              }
-            >
-              <Bell />
-              <span>
-                <b>Test notification</b>
-                <small>Check that reminders reach this device</small>
-              </span>
-              <ChevronRight />
-            </button>
-          )}
         </div>
       </div>
       <div className="settings-group">
         <h3>Help & privacy</h3>
         <div className="settings-panel">
-          {isNative() && !!process.env.NEXT_PUBLIC_ADMOB_REWARDED_ID && (
-            <Row
-              icon={<ShieldCheck />}
-              title="Ad privacy choices"
-              desc="Review your advertising consent"
-              onClick={() =>
-                void run(async () => {
-                  const { AdMob } = await import("@capacitor-community/admob");
-                  await AdMob.requestConsentInfo();
-                  await AdMob.showPrivacyOptionsForm();
-                })
-              }
-            />
-          )}
-          <Row
-            href="/safety"
-            icon={<ShieldCheck />}
-            title="Safety & guidelines"
-          />
-          <Row href="/about" icon={<Mail />} title="Help & feedback" />
+          <Row href="/about" icon={<Mail />} title="Help, safety & feedback" />
           <Row href="/privacy" icon={<LockKeyhole />} title="Privacy policy" />
         </div>
       </div>
@@ -4040,7 +2938,8 @@ function Settings({ embedded = false }: { embedded?: boolean }) {
   );
 }
 function Subscription() {
-  const { state, api, signout } = useApp();
+  const { state, api, signout, toast } = useApp();
+  const router = useRouter();
   const { busy, run } = useAction();
   return (
     <div className="screen-narrow">
@@ -4061,18 +2960,35 @@ function Subscription() {
         </div>
         <span>{state.premium ? "Active" : "Free plan"}</span>
       </div>
+      {!state.premium && <Link href="/premium" className="btn btn-primary wide">See Premium plans</Link>}
       <div className="settings-list">
         <Row
-          onClick={() => void run(() => api("billing/manage", {}))}
+          onClick={() => void run(async () => {
+            if (isNative() && state.premiumProviders?.includes("dodo") && !state.premiumProviders.includes("google_play")) {
+              toast("This subscription is managed with your original web billing provider.");
+              return;
+            }
+            return isNative() ? api("billing/manage", {}) : webBillingAction(api, "manage");
+          })}
           icon={<SettingsIcon />}
           title="Manage subscription"
           desc="View, change, or cancel your plan"
         />
         <Row
-          onClick={() => void run(() => api("billing/restore", {}))}
+          disabled={busy}
+          onClick={() => void run(async () => {
+            if (state.guest) {
+              router.push(isNative() ? "/sign-in?next=premium" : "/sign-in");
+              return;
+            }
+            const result = isNative()
+              ? await api(state.premiumProviders?.includes("dodo") ? "state" : "billing/restore", state.premiumProviders?.includes("dodo") ? undefined : {})
+              : await webBillingAction(api, "restore");
+            toast(((result.state || result) as { premium?: boolean }).premium ? "Premium access refreshed." : "No active subscription found for this account.");
+          })}
           icon={<RefreshCw />}
-          title="Restore purchases"
-          desc="Restore access through your billing provider"
+          title={isNative() ? "Restore purchases" : "Refresh access"}
+          desc="Refresh Premium for this account"
         />
         <Row
           href="/help"
@@ -4089,8 +3005,7 @@ function Subscription() {
       </div>
       <p className="notice">
         <Info size={18} />
-        Subscription checkout is not connected yet. You cannot be charged in
-        this version.
+        Premium follows your signed-in account across web and Android. Manage cancellation with the provider you purchased from. Only one active Premium session can be used at a time.
       </p>
       <Settings embedded />
       <Button
@@ -4179,7 +3094,7 @@ const legalContent: Record<
       },
       {
         title: "AI processing",
-        text: "Text prompts and recent conversation context are sent to Groq for generation and moderation. Images and image prompts are sent to Google’s Gemini API. Do not upload private documents, sensitive information, or photos you do not have permission to use.",
+        text: "Text prompts and conversation context are sent to AI providers through OpenRouter. Photo roasts also use Google’s Gemini API to describe the image. Do not upload private documents, sensitive information, or photos you do not have permission to use.",
       },
       {
         title: "Daily reminders",
@@ -4187,11 +3102,11 @@ const legalContent: Record<
       },
       {
         title: "Your control",
-        text: "You can delete individual roasts from history or delete your full account in Profile → Delete my account. Photo links are temporary and storage is private. The local demo keeps sample history in server memory until restart.",
+        text: "Use Settings → Roast history to manage previous replies or Settings → Delete account to delete your account. Photo links are temporary.",
       },
       {
-        title: "Before public launch",
-        text: "The app operator must publish its legal identity, privacy contact, retention periods, provider agreements, and applicable regional rights before accepting public users. Advertising and payment processing are not enabled in this version.",
+        title: "Advertising and payments",
+        text: "Android uses Google AdMob for ads. Reward verification links your app account to an ad event. Use Ad privacy choices below to review available consent options. Google Play processes Android subscriptions. The service checks purchase records to manage Premium access.",
       },
     ],
   },
@@ -4204,15 +3119,15 @@ const legalContent: Record<
       },
       {
         title: "Credits and subscriptions",
-        text: "Text and chat cost 1 credit per reply. A three-round roast battle costs 3 credits (1 per completed round). Image roasts cost 2 credits. Credits are charged only after a successful generation. Your balance resets to 5 credits at 00:00 UTC each day; unused credits do not carry over. Planned subscriptions are $4.99 weekly and $15.99 monthly; purchases are not currently enabled.",
+        text: "Text and chat cost 1 credit per reply. A three-round roast battle costs 3 credits (1 per completed round). Image roasts cost 2 credits. Credits are charged only after a successful generation. Your balance resets to 5 credits at 00:00 UTC each day; unused credits do not carry over. Subscription prices and renewal periods are shown before checkout. Manage or cancel through your original billing provider.",
       },
       {
         title: "Acceptable use",
         text: "Do not submit hateful, dangerous, exploitative, threatening, or abusive content. Do not target protected traits, trauma, or non-consenting individuals. Attempts to bypass moderation or economic safeguards may result in access restrictions.",
       },
       {
-        title: "Draft launch terms",
-        text: "These product terms describe the current build. The operator must finalize business details, age eligibility, jurisdiction, refund terms, consumer rights, and support contact before public release.",
+        title: "Premium access",
+        text: "Premium applies to your signed-in account. Plans renew automatically until cancelled. Use Settings → Subscription to manage your plan or restore access. Only one Premium session can be active at a time.",
       },
     ],
   },
@@ -4233,7 +3148,7 @@ const legalContent: Record<
       },
       {
         title: "Help us improve",
-        text: "Every generated response has a report button. Choose a reason and optionally explain the problem. Reports are stored for review by the app operator; live moderation staffing must be arranged before launch.",
+        text: "Every generated response has a report button. Choose a reason and optionally explain the problem. The app stores reports for review.",
       },
     ],
   },
@@ -4246,24 +3161,25 @@ const legalContent: Record<
       },
       {
         title: "Can I save my guest account?",
-        text: "Yes. Go to Profile → Link your account to add Google or email to your existing guest identity. New linked identities retain the same user ID and history. If an email already belongs to another account, merging requires operator assistance.",
+        text: "Yes. Go to Settings → Link your account to link Google to your guest identity. New linked identities retain the same user ID and history. If an email already belongs to another account, merging requires operator assistance.",
       },
       {
         title: "Where are ads and subscriptions?",
-        text: "The screens and server boundaries are ready, but no ad network or billing provider is connected. Ads cannot award credits and checkout cannot charge money until verified server callbacks are implemented.",
+        text: "At zero credits, tap Watch an ad on Android to earn 5 credits when a video is available. Open Settings → Subscription to see Premium plans.",
       },
       {
         title: "How do I cancel or restore?",
-        text: "When store billing is connected, manage or cancel through Google Play, the App Store, or the original payment provider. Deleting an app or account does not cancel a store subscription. Restore purchases will query that provider once configured.",
+        text: "Sign in with your purchase account. In Settings → Subscription, choose Restore purchases to refresh access or Manage subscription to change or cancel your plan with the billing provider. Deleting the app or your account does not cancel billing.",
       },
       {
-        title: "Contact and launch status",
-        text: "This is a local development build. A verified support address, billing contact, and public account-deletion URL must be configured by the operator before launch. You can already report a specific response using its Report action.",
+        title: "Reporting a problem",
+        text: "Open the menu below a reply and choose Report. For account deletion, go to Settings → Delete account.",
       },
     ],
   },
 };
 function InfoPage({ kind }: { kind: string }) {
+  const { busy, run } = useAction();
   if (kind === "about")
     return (
       <div className="screen-narrow about-page">
@@ -4271,7 +3187,7 @@ function InfoPage({ kind }: { kind: string }) {
         <Heading
           eyebrow="SAME JOKES. HIGHER STANDARDS."
           title="Roast Me AI"
-          description="A little self-awareness. A lot of personality. Version 1.0.0."
+          description="A little self-awareness. A lot of personality. Version 1.0.2."
         />
         <div className="settings-list">
           <Row href="/help" icon={<CircleHelp />} title="How it works & help" />
@@ -4302,6 +3218,14 @@ function InfoPage({ kind }: { kind: string }) {
     <div className="screen-narrow legal-page">
       <Back />
       <Heading eyebrow="THE IMPORTANT STUFF" title={info.title} />
+      {kind === "privacy" && isNative() && !!process.env.NEXT_PUBLIC_ADMOB_REWARDED_ID && (
+        <section>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
+            const { openAdPrivacyChoices } = await import("@/lib/native/consent");
+            await openAdPrivacyChoices();
+          })}>Ad privacy choices</Button>
+        </section>
+      )}
       {info.paragraphs.map((p) => (
         <section key={p.title}>
           <h2>{p.title}</h2>
@@ -4312,7 +3236,7 @@ function InfoPage({ kind }: { kind: string }) {
   );
 }
 function AuthCallback() {
-  const { reload, toast } = useApp();
+  const { api, reload, toast } = useApp();
   const router = useRouter();
   useEffect(() => {
     let alive = true;
@@ -4332,6 +3256,7 @@ function AuthCallback() {
         throw new Error(
           "No sign-in session was received. Please request a new link.",
         );
+      await api("premium/connect", {});
       await reload();
       if (alive) router.replace("/");
     })().catch((e) => {
@@ -4340,7 +3265,7 @@ function AuthCallback() {
     return () => {
       alive = false;
     };
-  }, [reload, router, toast]);
+  }, [api, reload, router, toast]);
   return (
     <div className="empty-state">
       <LoaderCircle className="spin" size={36} />
@@ -4366,7 +3291,7 @@ export function AppScreen({ segments }: { segments: string[] }) {
       content = <ComposerScreen />;
       break;
     case "battle":
-      content = <Battle live={segments[1] === "live"} />;
+      content = <Battle />;
       break;
     case "saved":
       content = <SavedPage />;
