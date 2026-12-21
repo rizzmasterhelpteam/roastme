@@ -168,10 +168,23 @@ export async function playApi(path: string, method = "GET") {
       signal: AbortSignal.timeout(15000),
     },
   );
-  if (!response.ok)
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const safeCode = (value: unknown) =>
+      typeof value === "string" && /^[A-Za-z_]{1,80}$/.test(value)
+        ? value
+        : undefined;
+    console.error("Google Play subscription API rejected request", {
+      operation: method === "POST" ? "acknowledge" : "lookup",
+      status: response.status,
+      googleStatus: safeCode(payload?.error?.status),
+      reason: safeCode(payload?.error?.details?.[0]?.reason) ??
+        safeCode(payload?.error?.errors?.[0]?.reason),
+    });
     throw new PlayBillingError(
       "Google Play could not verify the subscription. Please retry Restore purchases.",
     );
+  }
   const text = await response.text();
   try {
     return text ? JSON.parse(text) : {};
@@ -193,11 +206,6 @@ export function readPlaySubscription(
     throw new PlayBillingError(
       "This Google Play purchase belongs to a different app account.",
       403,
-    );
-  if (data.testPurchase && process.env.ALLOW_SANDBOX_PURCHASES !== "true")
-    throw new PlayBillingError(
-      "Test purchases are not enabled on this server.",
-      400,
     );
   const matches = (data.lineItems || [])
     .flatMap((item: any) => {
