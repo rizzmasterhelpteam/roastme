@@ -3187,7 +3187,7 @@ function InfoPage({ kind }: { kind: string }) {
         <Heading
           eyebrow="SAME JOKES. HIGHER STANDARDS."
           title="Roast Me AI"
-          description="A little self-awareness. A lot of personality. Version 1.0.2."
+          description="A little self-awareness. A lot of personality. Version 1.0.3."
         />
         <div className="settings-list">
           <Row href="/help" icon={<CircleHelp />} title="How it works & help" />
