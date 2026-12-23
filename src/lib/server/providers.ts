@@ -55,7 +55,7 @@ export async function generate(
     if (!geminiKey) throw new Error("Image roasting is not configured yet.");
     const image = imageType(input.image || "");
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GOOGLE_MODEL || "gemini-2.5-flash"}:generateContent`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GOOGLE_MODEL || "gemini-2.5-flash-lite"}:generateContent`,
       {
         method: "POST",
         headers: {
@@ -88,11 +88,14 @@ export async function generate(
         signal: AbortSignal.timeout(40000),
       },
     );
-    if (!res.ok)
+    if (!res.ok) {
+      console.warn("Photo analysis provider failed", { status: res.status });
       throw new Error(
         "The image could not be roasted. Please retry. No credits were used.",
       );
+    }
     const data = await res.json();
+    console.info("Photo analysis provider response", { model: data.modelVersion });
     const candidate = data.candidates?.[0];
     if (data.promptFeedback?.blockReason || candidate?.finishReason !== "STOP")
       throw new SafetyError();
