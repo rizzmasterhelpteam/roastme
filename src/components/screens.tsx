@@ -61,7 +61,7 @@ import {
 import { useApp, ClientError } from "./app-provider";
 import { Portrait } from "./art";
 import { chatAccount, restoreChat, rememberChat, freshPersonaChat, sameConversation } from "@/lib/chat-selection";
-import { countInterstitialReply, showInterstitialAtBreak } from "@/lib/native/interstitial";
+import { countInterstitialReply, preloadPendingInterstitial, showInterstitialAtBreak } from "@/lib/native/interstitial";
 import { Battle } from "./battle";
 import { Controls } from "./controls";
 import { Button } from "./ui/button";
@@ -695,6 +695,7 @@ function InstaChatScreen({
     setBlocked(false);
     const sid = sessionId || crypto.randomUUID();
     if (!sessionId) setSessionId(sid);
+    if (!state.demo && !state.premium) preloadPendingInterstitial(chatAccount(state), true);
 
     try {
       await api("roast", {

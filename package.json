@@ -21,6 +21,7 @@
     "native:preview": "vite preview --config vite.config.ts",
     "android:sync": "npm run native:build && cap sync android",
     "android:open": "cap open android",
+    "android:live": "npm run native:build -- --mode release && cap sync android && powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 -Variant Debug",
     "android:debug": "npm run native:build -- --mode debug && cap sync android && powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 -Variant Debug",
     "android:bundle": "npm run native:build -- --mode release && cap sync android && powershell -ExecutionPolicy Bypass -File scripts/android-build.ps1 -Variant Bundle"
   },

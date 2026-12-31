@@ -18,11 +18,16 @@ function schedule(account: string) {
   };
 }
 
-export function preloadPendingInterstitial(account: string) {
+function isMilestone(replies: number) {
+  return replies >= 3 && (replies - 3) % 5 === 0;
+}
+
+export function preloadPendingInterstitial(account: string, generating = false) {
   if (!isAndroid() || !unit || document.visibilityState !== "visible") return;
   try {
     const { current } = schedule(account);
-    if (current.pending > 0) void interstitialAd.preload();
+    if (current.pending > 0 || (generating && isMilestone(current.replies + 1)))
+      void interstitialAd.preload();
   } catch { /* Storage availability should never interrupt chat. */ }
 }
 
@@ -31,9 +36,8 @@ export function countInterstitialReply(account: string) {
   try {
     const { current, save } = schedule(account);
     current.replies++;
-    const offset = current.replies - 3;
     // Keep one opportunity until a real break. Never queue a burst after a long chat.
-    if (offset >= 0 && offset % 5 === 0) current.pending = 1;
+    if (isMilestone(current.replies)) current.pending = 1;
     save(current);
     if (current.pending > 0 && document.visibilityState === "visible") void interstitialAd.preload();
   } catch { /* Storage availability should never interrupt chat. */ }

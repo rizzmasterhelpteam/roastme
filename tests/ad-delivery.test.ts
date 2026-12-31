@@ -80,11 +80,16 @@ test("interstitials load only when due, survive a missed break and reset daily",
   for (let i = 4; i <= 7; i++) reply();
   await flush();
   assert.equal(count("prepareInterstitial"), 1);
-  reply();
+  preloadPendingInterstitial("free", true);
   await flush();
   assert.equal(count("prepareInterstitial"), 2);
   finishLoad();
   await flush();
+  await leave();
+  assert.equal(count("showInterstitial"), 1);
+  reply();
+  await flush();
+  assert.equal(count("prepareInterstitial"), 2);
   storage.set("roast-interstitial:free", JSON.stringify({ day: "2000-01-01", pending: 1, replies: 8 }));
   await leave();
   assert.equal(count("showInterstitial"), 1);

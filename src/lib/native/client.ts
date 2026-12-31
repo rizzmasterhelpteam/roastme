@@ -150,7 +150,7 @@ export async function nativeRequest(
       throw new Error(
         "Rewarded ads are not configured yet. Your free credits reset at 00:00 UTC.",
       );
-    const release = acquireFullscreenAd();
+    let release = acquireFullscreenAd();
     if (!release) throw new Error("An ad is already open. Try again shortly.");
     const placement = location.href;
     try {
@@ -192,6 +192,9 @@ export async function nativeRequest(
           rewardIntent = undefined;
           if (result === "dismissed") throw new Error("Finish watching the ad to earn credits.");
           await closed;
+          // Verification can take several seconds after the native ad has closed.
+          release();
+          release = undefined;
           // Compatibility with the previous API during the staged server rollout.
           if (verification === undefined) {
             const claimed = await request("rewards/claim", { intentId });
@@ -210,7 +213,7 @@ export async function nativeRequest(
           throw new Error("Reward verification is pending. Reopen the app to refresh your credits.");
         } finally { await failed.remove(); }
       } finally { await dismissed.remove(); }
-    } finally { release(); }
+    } finally { release?.(); }
   }
   return request(path, body);
 }
