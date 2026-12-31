@@ -38,7 +38,7 @@ export async function completeText(
           "deepseek/deepseek-v4-flash-0731",
         messages,
         max_tokens: 2048,
-        temperature: safety ? 0 : 0.75,
+        temperature: safety ? 0 : 0.7,
         // This checkpoint supports low/high/max/none, not OpenAI's medium.
         // Keep reasoning out of the reply and require JSON/reasoning support.
         reasoning: { effort: "none", exclude: true },
