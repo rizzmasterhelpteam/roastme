@@ -3,6 +3,7 @@ import { AdMob, AdmobConsentStatus, type AdmobConsentInfo } from "@capacitor-com
 
 let pending: Promise<AdmobConsentInfo> | undefined;
 let allowed: { info: AdmobConsentInfo; at: number } | undefined;
+export let consentRevision = 0;
 
 async function requestConsentInfo() {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -34,6 +35,7 @@ export function refreshAdConsent() {
   return pending;
 }
 export async function openAdPrivacyChoices() {
+  consentRevision++;
   allowed = undefined;
   const info = await requestConsentInfo();
   try {

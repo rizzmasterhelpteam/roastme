@@ -493,6 +493,8 @@ function InstaChatScreen({
   const [chat, setChat] = useState(() => restoreChat(state, initialPersonaId, ...stores()));
   const { persona: selected, sessionId } = chat;
   const setSelected = (id: string) => {
+    if (id !== selected && ready && !state.demo && !state.premium)
+      void showInterstitialAtBreak(chat.account);
     const next = restoreChat(state, id, ...stores());
     rememberChat(stores()[0], next);
     setChat(next);

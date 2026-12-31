@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { chatAccount } from "@/lib/chat-selection";
-import { preloadInterstitialOnOpen, showInterstitialAtBreak } from "@/lib/native/interstitial";
+import { preloadPendingInterstitial, showInterstitialAtBreak } from "@/lib/native/interstitial";
 import {
   Flame,
   Swords,
@@ -38,25 +38,23 @@ export function Shell({ children, websiteLinks }: { children: React.ReactNode; w
   const wasInChat = useRef(isChat);
   const account = chatAccount(state);
   useEffect(() => {
-    if (!ready || state.demo || state.premium) return;
+    if (!isChat || !ready || state.demo || state.premium) return;
     const preload = () => {
       if (document.visibilityState !== "visible") return;
-      preloadInterstitialOnOpen(account);
+      preloadPendingInterstitial(account);
     };
     preload();
-    const timer = window.setInterval(preload, 60_000);
     document.addEventListener("visibilitychange", preload);
     window.addEventListener("online", preload);
     return () => {
-      window.clearInterval(timer);
       document.removeEventListener("visibilitychange", preload);
       window.removeEventListener("online", preload);
     };
-  }, [account, ready, state.demo, state.premium]);
+  }, [account, isChat, path, ready, state.demo, state.premium]);
   useEffect(() => {
     const leftChat = wasInChat.current && !isChat;
     wasInChat.current = isChat;
-    if (leftChat && ready && !state.demo && !state.premium && (path === "/battle" || path === "/settings"))
+    if (leftChat && ready && !state.demo && !state.premium && ["/battle", "/settings", "/saved"].includes(path))
       void showInterstitialAtBreak(account);
   }, [account, isChat, path, ready, state.demo, state.premium]);
   const [creditsOpen, setCreditsOpen] = useState(false);

@@ -18,15 +18,11 @@ function schedule(account: string) {
   };
 }
 
-export function preloadInterstitialOnOpen(account: string) {
-  if (!isAndroid() || !unit) return;
+export function preloadPendingInterstitial(account: string) {
+  if (!isAndroid() || !unit || document.visibilityState !== "visible") return;
   try {
     const { current } = schedule(account);
-    const nextMilestone = current.replies < 3
-      ? 3
-      : 3 + (Math.floor((current.replies - 3) / 5) + 1) * 5;
-    if (current.replies < 3 || current.pending > 0 || nextMilestone - current.replies <= 2)
-      void interstitialAd.preload();
+    if (current.pending > 0) void interstitialAd.preload();
   } catch { /* Storage availability should never interrupt chat. */ }
 }
 
@@ -36,10 +32,10 @@ export function countInterstitialReply(account: string) {
     const { current, save } = schedule(account);
     current.replies++;
     const offset = current.replies - 3;
-    if (offset >= 0 && offset % 5 === 0) current.pending++;
+    // Keep one opportunity until a real break. Never queue a burst after a long chat.
+    if (offset >= 0 && offset % 5 === 0) current.pending = 1;
     save(current);
-    if (current.replies <= 3 || offset % 5 === 3 || offset % 5 === 4)
-      void interstitialAd.preload();
+    if (current.pending > 0 && document.visibilityState === "visible") void interstitialAd.preload();
   } catch { /* Storage availability should never interrupt chat. */ }
 }
 
@@ -50,11 +46,8 @@ export async function showInterstitialAtBreak(account: string) {
   try {
     const { current } = schedule(account);
     if (!current.pending) return;
-    const loadedAdId = interstitialAd.take();
-    if (!loadedAdId) {
-      void interstitialAd.preload();
-      return;
-    }
+    // Only show a ready ad during this transition, never over the destination later.
+    if (!interstitialAd.ready()) return;
     let finish!: () => void;
     const closed = new Promise<void>(resolve => { finish = resolve; });
     const listeners = [];
@@ -64,14 +57,13 @@ export async function showInterstitialAtBreak(account: string) {
         console.warn("AdMob rejected interstitial display", error);
         finish();
       }));
-      let counted = false;
       listeners.push(await AdMob.addListener(InterstitialAdPluginEvents.Showed, () => {
-        if (counted) return;
-        counted = true;
         const latest = schedule(account);
         if (latest.current.day === current.day)
-          latest.save({ ...latest.current, pending: Math.max(0, latest.current.pending - 1) });
+          latest.save({ ...latest.current, pending: 0 });
       }));
+      const loadedAdId = interstitialAd.take();
+      if (!loadedAdId) return;
       await AdMob.showInterstitial({ adId: loadedAdId });
       await closed;
     } finally { await Promise.allSettled(listeners.map(listener => listener.remove())); }

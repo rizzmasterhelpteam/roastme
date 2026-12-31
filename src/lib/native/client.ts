@@ -50,6 +50,15 @@ export async function nativePlans(userId: string) {
     configured: status.data.configured === true,
   };
 }
+// The backend intent expires after ten minutes. Reuse it briefly across failed
+// loads so retries can pick up a late match without creating a second intent.
+let rewardIntent: {
+  userId: string;
+  intentId: string;
+  verification?: string;
+  expiresAt: number;
+} | undefined;
+
 export async function nativeRequest(
   path: string,
   body?: Record<string, unknown>,
@@ -143,30 +152,45 @@ export async function nativeRequest(
       );
     const release = acquireFullscreenAd();
     if (!release) throw new Error("An ad is already open. Try again shortly.");
+    const placement = location.href;
     try {
-      const intent = await request("rewards/intent", { verification: "ssv" });
-      if (intent.status !== 200) return intent;
-      const { intentId, verification } = intent.data;
-      if (!intentId) throw new Error("Couldn’t start the reward. Please try again.");
+      const now = Date.now();
+      if (!rewardIntent || rewardIntent.userId !== userId || now >= rewardIntent.expiresAt) {
+        const intent = await request("rewards/intent", { verification: "ssv" });
+        if (intent.status !== 200) return intent;
+        const { intentId, verification } = intent.data;
+        if (!intentId) throw new Error("Couldn’t start the reward. Please try again.");
+        const midnightUtc = (Math.floor(now / 86400000) + 1) * 86400000;
+        const expiresAt = Math.min(now + 5 * 60_000, midnightUtc);
+        rewardIntent = { userId, intentId, verification, expiresAt };
+      }
+      const { intentId, verification } = rewardIntent;
       // The SDK binds verification metadata at load time, before the ad is shown.
-      if (!(await rewardedAd.preload({ userId, customData: intentId })))
+      if (!(await rewardedAd.preload({ userId, customData: intentId }))) {
+        if (rewardedAd.loading()) throw new Error("The ad is still loading. Tap Watch an ad again in a moment.");
         throw new Error("No rewarded ad is available right now. Try again shortly.");
-      const loadedAdId = rewardedAd.take();
-      if (!loadedAdId) throw new Error("The ad expired. Try again shortly.");
-      let close!: (earned: false) => void;
-      const closed = new Promise<false>(resolve => { close = resolve; });
-      const dismissed = await AdMob.addListener(RewardAdPluginEvents.Dismissed, () => close(false));
+      }
+      let close!: (result: "dismissed" | "failed") => void;
+      const closed = new Promise<"dismissed" | "failed">(resolve => { close = resolve; });
+      const dismissed = await AdMob.addListener(RewardAdPluginEvents.Dismissed, () => close("dismissed"));
       try {
         const failed = await AdMob.addListener(RewardAdPluginEvents.FailedToShow, error => {
           console.warn("Rewarded ad could not be shown", error);
-          close(false);
+          close("failed");
         });
         try {
-          const earned = await Promise.race([
-            AdMob.showRewardVideoAd({ adId: loadedAdId }).then(() => true),
+          const session = (await browserSupabase()?.auth.getSession())?.data.session;
+          if (session?.user.id !== userId || placement !== location.href || Date.now() >= rewardIntent.expiresAt)
+            throw new Error("Tap Watch an ad again to continue.");
+          const loadedAdId = rewardedAd.take(intentId);
+          if (!loadedAdId) throw new Error("Return to the app and tap Watch an ad again.");
+          const result = await Promise.race([
+            AdMob.showRewardVideoAd({ adId: loadedAdId }).then(() => "earned" as const),
             closed,
           ]);
-          if (!earned) throw new Error("Finish watching the ad to earn credits.");
+          if (result === "failed") throw new Error("The ad couldn’t open. Tap Watch an ad to retry.");
+          rewardIntent = undefined;
+          if (result === "dismissed") throw new Error("Finish watching the ad to earn credits.");
           await closed;
           // Compatibility with the previous API during the staged server rollout.
           if (verification === undefined) {

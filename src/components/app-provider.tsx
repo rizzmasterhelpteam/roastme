@@ -11,6 +11,7 @@ import { defaultState, levelFromChaos, type AppState } from "@/lib/personas";
 import { appInstanceId } from "@/lib/app-instance";
 import { localConversationMemory } from "@/lib/conversation-memory";
 import { browserSupabase } from "@/lib/supabase";
+import { initializeAds } from "@/lib/native/ad-preload";
 import { isNative, isAndroid, authRedirect, getAndroidGoogleCredential } from "@/lib/native/platform";
 import { clickFeedback, playSound, unlockAudio } from "@/lib/feedback";
 type ApiBody = Record<string, unknown>;
@@ -119,10 +120,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state.settings.dark]);
   useEffect(() => {
-    if (!ready || !isNative() || state.premium) return;
-    // Update UMP once per launch, before any ad SDK initialization or ad request.
-    void import("@/lib/native/consent").then(({ refreshAdConsent }) => refreshAdConsent()).catch(() => {});
-  }, [ready, state.premium]);
+    if (!ready || !isAndroid() || state.demo || state.premium) return;
+    // Warm the SDK after UMP permits requests. Only load ads at eligible placements.
+    void initializeAds().catch(error => console.warn("AdMob startup failed", error));
+  }, [ready, state.demo, state.premium]);
   const awardCredits = useCallback((n: number) => {
     setState((prev) => ({ ...prev, credits: prev.credits + n }));
   }, []);
