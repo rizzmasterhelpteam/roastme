@@ -98,16 +98,15 @@ test("interstitials load only when due, survive a missed break and reset daily",
 test("late rewarded load can be used once by the original intent on retry", async t => {
   const { rewardedAd } = await import("../src/lib/native/ad-preload");
   allowAds = true;
-  const ssv = { userId: "free", customData: "intent" };
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const first = rewardedAd.preload(ssv);
+  const first = rewardedAd.preload("intent");
   await flush();
   t.mock.timers.tick(25_001);
   assert.equal(await first, false);
-  const retry = rewardedAd.preload(ssv);
+  const retry = rewardedAd.preload("intent");
   finishLoad();
   assert.equal(await retry, true);
-  assert.equal(await rewardedAd.preload(ssv), true);
+  assert.equal(await rewardedAd.preload("intent"), true);
   assert.equal(count("prepareRewardVideoAd"), 1);
   assert.equal(rewardedAd.take("different-intent"), undefined);
   page.visibilityState = "hidden";

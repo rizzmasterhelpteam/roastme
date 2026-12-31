@@ -55,7 +55,6 @@ export async function nativePlans(userId: string) {
 let rewardIntent: {
   userId: string;
   intentId: string;
-  verification?: string;
   expiresAt: number;
 } | undefined;
 
@@ -87,7 +86,7 @@ export async function nativeRequest(
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         ...(data ? { body: JSON.stringify(data) } : {}),
-        signal: AbortSignal.timeout(90000),
+        signal: AbortSignal.timeout(route === "rewards/claim" ? 8000 : 90000),
       });
       const payload = await res.json();
       if (res.ok && (route === "state" || payload.state)) {
@@ -112,6 +111,19 @@ export async function nativeRequest(
       throw error;
     }
   };
+  const rewardKey = "earned-ad:" + userId;
+  async function claimReward(intentId: string) {
+    const claim = await request("rewards/claim", { intentId }).catch(() => null);
+    if (claim && (claim.status === 200 || claim.status === 400)) {
+      const saved = await SecureSession.get({ key: rewardKey }).catch(() => null);
+      if (saved?.value === intentId) await SecureSession.remove({ key: rewardKey }).catch(() => {});
+    }
+    return claim;
+  }
+  if (path === "state" && userId) {
+    const saved = await SecureSession.get({ key: rewardKey }).catch(() => null);
+    if (saved?.value) await claimReward(saved.value);
+  }
   if (path === "billing/checkout" || path === "billing/restore") {
     if (!token || !userId) throw new Error("Sign in before making a purchase.");
     const available = await request("billing/status");
@@ -156,17 +168,16 @@ export async function nativeRequest(
     try {
       const now = Date.now();
       if (!rewardIntent || rewardIntent.userId !== userId || now >= rewardIntent.expiresAt) {
-        const intent = await request("rewards/intent", { verification: "ssv" });
+        const intent = await request("rewards/intent", {});
         if (intent.status !== 200) return intent;
-        const { intentId, verification } = intent.data;
+        const { intentId } = intent.data;
         if (!intentId) throw new Error("Couldn’t start the reward. Please try again.");
         const midnightUtc = (Math.floor(now / 86400000) + 1) * 86400000;
         const expiresAt = Math.min(now + 5 * 60_000, midnightUtc);
-        rewardIntent = { userId, intentId, verification, expiresAt };
+        rewardIntent = { userId, intentId, expiresAt };
       }
-      const { intentId, verification } = rewardIntent;
-      // The SDK binds verification metadata at load time, before the ad is shown.
-      if (!(await rewardedAd.preload({ userId, customData: intentId }))) {
+      const { intentId } = rewardIntent;
+      if (!(await rewardedAd.preload(intentId))) {
         if (rewardedAd.loading()) throw new Error("The ad is still loading. Tap Watch an ad again in a moment.");
         throw new Error("No rewarded ad is available right now. Try again shortly.");
       }
@@ -191,26 +202,17 @@ export async function nativeRequest(
           if (result === "failed") throw new Error("The ad couldn’t open. Tap Watch an ad to retry.");
           rewardIntent = undefined;
           if (result === "dismissed") throw new Error("Finish watching the ad to earn credits.");
+          // Keep only earned claims for recovery on resume after a network failure.
+          await SecureSession.set({ key: rewardKey, value: intentId }).catch(() => {});
           await closed;
-          // Verification can take several seconds after the native ad has closed.
           release();
           release = undefined;
-          // Compatibility with the previous API during the staged server rollout.
-          if (verification === undefined) {
-            const claimed = await request("rewards/claim", { intentId });
-            if (claimed.status === 200) return claimed;
-            // A signed callback may already have fulfilled this intent.
-          }
-          for (const delay of [0, 1000, 2000, 3000, 5000]) {
+          for (const delay of [0, 1000, 2500]) {
             if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-            const result = await request("rewards/status?intent=" + encodeURIComponent(intentId));
-            if (result.data.verified) {
-              const refreshed = await request("state");
-              if (refreshed.status !== 200) return refreshed;
-              return { status: 200, data: { state: refreshed.data } };
-            }
+            const claim = await claimReward(intentId);
+            if (claim && claim.status < 500) return claim;
           }
-          throw new Error("Reward verification is pending. Reopen the app to refresh your credits.");
+          throw new Error("Couldn’t refresh your credits. Check your connection and reopen the app.");
         } finally { await failed.remove(); }
       } finally { await dismissed.remove(); }
     } finally { release?.(); }

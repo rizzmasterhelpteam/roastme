@@ -151,21 +151,33 @@ async function handle(
       return NextResponse.json({ state: await getState(b) });
     }
     if (path === "rewards/intent") {
-      if (b.demo || !process.env.ADMOB_REWARDED_AD_UNIT)
+      if (b.demo)
         throw new ApiError("Rewarded ads are not configured yet.", 503);
       const state = await getState(b);
       if (state.premium) throw new ApiError("Premium members don’t need ads.");
       if (state.credits > 0)
         throw new ApiError("Use your remaining credits before watching an ad.");
-      if (body.verification !== "ssv")
-        throw new ApiError("Update the app to watch rewarded ads.", 426);
       const intent = ensure(
         await b.db.rpc("create_ad_intent", { p_user: b.id }),
       );
-      return NextResponse.json({ intentId: intent.data, verification: "ssv" });
+      return NextResponse.json({ intentId: intent.data });
     }
     if (path === "rewards/claim") {
-      throw new ApiError("Credits are applied after AdMob verification. Refresh your balance.", 410);
+      if (b.demo) throw new ApiError("Rewarded ads require a live account.", 403);
+      const intentId = z.string().uuid().parse(body.intentId).toLowerCase();
+      // Trust the Android earned callback. A stable event makes retries idempotent
+      // under the existing account, expiry and single-use database checks.
+      const grant = await b.db.rpc("grant_verified_ad", {
+        p_user: b.id,
+        p_intent: intentId,
+        p_event: "sdk:" + intentId,
+      });
+      if (grant.error) {
+        if (/Unknown intent|Invalid or expired intent/.test(grant.error.message))
+          throw new ApiError("This reward has expired or was already used.");
+        throw new ApiError("Couldn’t apply your reward. Please retry.", 503);
+      }
+      return NextResponse.json({ state: await getState(b) });
     }
     if (path === "roast") {
       const input = generationSchema.parse(body);

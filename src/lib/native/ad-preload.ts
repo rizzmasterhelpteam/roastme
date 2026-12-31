@@ -41,8 +41,6 @@ export async function initializeAds() {
   return true;
 }
 
-type Verification = { userId: string; customData: string };
-
 export function adPreload(adId: string | undefined, testId: string, rewarded: boolean) {
   let loaded: { id: string; at: number; intent?: string; revision: number } | undefined;
   let pending: Promise<boolean> | undefined;
@@ -54,22 +52,22 @@ export function adPreload(adId: string | undefined, testId: string, rewarded: bo
       return loaded;
   }
 
-  async function preload(ssv?: Verification): Promise<boolean> {
-    if (!isAndroid() || !adId || rewarded !== Boolean(ssv)) return false;
-    if (ready(ssv?.customData)) return true;
+  async function preload(intent?: string): Promise<boolean> {
+    if (!isAndroid() || !adId || rewarded !== Boolean(intent)) return false;
+    if (ready(intent)) return true;
     if (!pending) {
-      loadingIntent = ssv?.customData;
+      loadingIntent = intent;
       pending = (async () => {
         const revision = consentRevision;
         if (!(await initializeAds()) || document.visibilityState !== "visible") return false;
         if (revision !== consentRevision) return false;
         const options = { adId, isTesting: adId === testId };
         const request = rewarded
-          ? AdMob.prepareRewardVideoAd({ ...options, ssv })
+          ? AdMob.prepareRewardVideoAd(options)
           : AdMob.prepareInterstitial(options);
         // Release the slot if the native bridge loses its completion callback.
         const result = await withLoadDeadline(request, NATIVE_LOAD_TIMEOUT_MS);
-        loaded = { id: result.adUnitId || adId, at: Date.now(), intent: ssv?.customData, revision };
+        loaded = { id: result.adUnitId || adId, at: Date.now(), intent, revision };
         return revision === consentRevision;
       })().catch(error => {
         console.warn("Ad preload failed", { rewarded, error });
@@ -78,7 +76,7 @@ export function adPreload(adId: string | undefined, testId: string, rewarded: bo
     }
     // Capacitor stores one native ad per unit. A JS timeout doesn't cancel that load.
     // Keep the original promise so a late match is available on the next attempt.
-    if (loadingIntent !== ssv?.customData) return false;
+    if (loadingIntent !== intent) return false;
     try {
       return await withLoadDeadline(pending);
     } catch (error) {
