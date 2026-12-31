@@ -44,12 +44,12 @@ const levels = {
   Medium: {
     chaos: 62,
     level: "Savage",
-    style: "Expose a contradiction in my line.",
+    style: "Expose the flaw in my line and clap back sharper.",
   },
   Hard: {
     chaos: 96,
     level: "Nuclear",
-    style: "Turn my own wording into a brutal punchline.",
+    style: "Flip my own words into a ruthless knockout punchline that stings.",
   },
 };
 const taunts: Record<string, string> = {
